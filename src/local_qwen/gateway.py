@@ -23,7 +23,7 @@ from .scheduler import AlreadyAdmitted, Capacity, QueueWithdrawn, Scheduler
 from .store import database_busy, session_head
 
 
-def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_port=8129):
+def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_port=8129, import_max_mib=256):
     accounts = accounts or Accounts()
     scheduler = Scheduler(backend or Backend(accounts.root, backend_port), idle=idle)
     tiers = load_tiers()
@@ -164,7 +164,10 @@ def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_
                 response = Response(await upstream.aread(), media_type="application/json")
             return response
 
-    app.include_router(workspace_router(accounts, identity, open_completion, tiers))
+    if import_max_mib < 1:
+        raise ValueError("会话导入大小上限必须为正数")
+    app.include_router(workspace_router(accounts, identity, open_completion, tiers,
+                                        import_max_bytes=import_max_mib * 1024 * 1024))
     assets = Path(__file__).with_name("web")
     app.mount("/assets", StaticFiles(directory=assets), name="assets")
 
