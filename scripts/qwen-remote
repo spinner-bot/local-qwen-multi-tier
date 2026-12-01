@@ -30,10 +30,12 @@ class Client:
         self.token = token
         self.opener = build_opener(NoRedirect)
 
-    def call(self, path, method="GET", body=None, request_key=None):
+    def call(self, path, method="GET", body=None, request_key=None, *, memory_revision=None):
         headers = {"Authorization":"Bearer "+self.token, "Content-Type":"application/json"}
         if request_key:
             headers["Idempotency-Key"] = request_key
+        if memory_revision is not None:
+            headers["X-Memory-Revision"] = memory_revision
         payload = None if body is None else json.dumps(body, ensure_ascii=False).encode()
         request = Request(self.url+path, data=payload, method=method, headers=headers)
         try:
@@ -116,6 +118,7 @@ def main():
         mem.add_argument("--project",default="")
         if cmd != "memories":
             mem.add_argument("key")
+            mem.add_argument("--if-revision", help="只对相符内容执行，创建新记忆可填 absent")
         if cmd == "remember":
             mem.add_argument("value")
     args = p.parse_args()
@@ -178,10 +181,12 @@ def main():
             rows = api.call("/api/memories?"+urlencode({"project":args.project}))
             emit(rows if args.json else [[r["key"],r["value"]] for r in rows],args.json)
         elif args.cmd == "remember":
-            result = api.call("/api/memories","PUT",{"key":args.key,"value":args.value,"project":args.project})
+            result = api.call("/api/memories","PUT",{"key":args.key,"value":args.value,"project":args.project},
+                              memory_revision=args.if_revision)
             emit(result if args.json else "已保存",args.json)
         elif args.cmd == "forget":
-            api.call("/api/memories?"+urlencode({"key":args.key,"project":args.project}),"DELETE")
+            api.call("/api/memories?"+urlencode({"key":args.key,"project":args.project}),"DELETE",
+                     memory_revision=args.if_revision)
             emit({"deleted":True} if args.json else "已删除",args.json)
     except EOFError:
         return 0
