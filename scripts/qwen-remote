@@ -359,7 +359,9 @@ def delete_session(api, args):
             emit({"id":args.session,"deleted":False} if args.json else "已取消", args.json)
             return
     try:
-        api.call(path+"/delete", "POST", {"title":title,"latest_id":latest})
+        with api.open(path+"/delete", "POST", {"title":title,"latest_id":latest}) as response:
+            if response.status != 204:
+                raise ValueError("网关未确认删除，请重新查看会话。")
     except GatewayError as error:
         if error.status in (404,405) and error.code != "session_not_found":
             raise ValueError("网关未提供核对删除接口，请更新网关后重试") from None
