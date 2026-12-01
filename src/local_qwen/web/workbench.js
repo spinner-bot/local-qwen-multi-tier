@@ -236,8 +236,12 @@ async function list(append=false, query=state.query) {
   el("clear-search").hidden = !query;
   el("no-matches").hidden = !query || state.sessions.length > 0;
 }
-function markOutputLimit(label, row) {
+function markAnswerDetails(label, row) {
   if (row.finish_reason === "length") label.textContent += " · 达到输出上限，可发消息继续";
+  const context = row.history_context;
+  if (context && context.included_turns < context.total_turns) {
+    label.textContent += " · 带入历史 "+context.included_turns+"/"+context.total_turns+" 轮";
+  }
 }
 function message(row, parent=el("messages"), query="") {
   const item = document.createElement("div");
@@ -245,7 +249,7 @@ function message(row, parent=el("messages"), query="") {
   const label = document.createElement("b");
   label.textContent = row.role === "user" ? "你" : "Qwen";
   if (row.origin_tier) label.textContent += " · "+row.origin_tier.toUpperCase();
-  markOutputLimit(label, row);
+  markAnswerDetails(label, row);
   item.append(label);
   const fold = text => text.replace(/[A-Z]/g, ch => ch.toLowerCase());
   const start = query ? fold(row.content).indexOf(fold(query)) : -1;
@@ -767,11 +771,11 @@ form("compose",async () => {
     });
     committed=true;
     question.dataset.provisional = preview.dataset.provisional = "";
-    markOutputLimit(preview.firstChild, answer);
+    markAnswerDetails(preview.firstChild, answer);
     preview.removeAttribute("aria-busy");
     el("compose").reset();
     state.retry=null;
-    if (answer.omitted_history_turns) notice("本次回答少带入了 "+answer.omitted_history_turns+" 轮较早对话，历史记录已保留。");
+    if (!answer.history_context && answer.omitted_history_turns) notice("本次回答少带入了 "+answer.omitted_history_turns+" 轮较早对话，历史记录已保留。");
     await syncMessages(id, state.epoch);
     await list();
     const current=state.sessions.find(session => session.id === id);
