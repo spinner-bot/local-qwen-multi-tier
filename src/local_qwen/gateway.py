@@ -1,6 +1,7 @@
 """Authenticated inference API backed by the local tier scheduler."""
 import asyncio
 import fcntl
+import logging
 import sqlite3
 from pathlib import Path
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
@@ -18,6 +19,7 @@ from .model_catalogue import ModelCatalogue
 from .protocol import Completion
 from .http_limits import CompletionRequestID, RequestLimits
 from .turn_stream import OwnedStream
+from .usage import observe_api_stream, record_json_response
 from .workspace_api import workspace_router
 from .scheduler import AlreadyAdmitted, Capacity, QueueWithdrawn, Scheduler
 from .store import database_busy, session_head
@@ -155,14 +157,25 @@ def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_
     @app.post("/v1/chat/completions")
     async def complete(body: Completion, request: Request, user=Depends(identity)):
         request_id = request.state.completion_request_id
+
+        def record(measured):
+            try:
+                accounts.workspace(user).record_api_completion(body.model, measured)
+            except (sqlite3.Error, OSError):
+                # An accounting failure must not turn a completed stateless generation into a retry.
+                logging.getLogger(__name__).exception("无状态推理用量保存失败，请求编号 %s", request_id)
+
         async with AsyncExitStack() as resources:
             upstream, _ = await resources.enter_async_context(open_completion(body, user, request_id=request_id))
             if body.stream:
-                response = OwnedStream(upstream.aiter_bytes(), resources.pop_all(),
+                response = OwnedStream(observe_api_stream(upstream, record), resources.pop_all(),
                                        media_type="text/event-stream")
             else:
-                response = Response(await upstream.aread(), media_type="application/json")
-            return response
+                data = await upstream.aread()
+                response = Response(data, media_type="application/json")
+        if not body.stream:
+            await asyncio.to_thread(record_json_response, data, record)
+        return response
 
     if import_max_mib < 1:
         raise ValueError("会话导入大小上限必须为正数")
