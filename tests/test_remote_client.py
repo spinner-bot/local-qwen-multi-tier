@@ -61,6 +61,11 @@ class RemoteClientTest(unittest.TestCase):
                         args = ("chat","--session",sid,"--request-key","turn-2","--prompt")
                         self.assertEqual(shell(*args,"继续")["content"],"已收到")
                         self.assertIn("409",shell(*args,"另一问题",ok=False))
+                        matches = shell("sessions", "--search", "已收到")
+                        self.assertEqual([row["id"] for row in matches], [sid])
+                        self.assertEqual(matches[0]["match_excerpt"], "已收到")
+                        self.assertEqual(shell("sessions", "--search", "观测", "--offset", "1"), [])
+                        self.assertEqual(shell("sessions", "--search", "%_"), [])
                         self.assertEqual(len(calls),2)
                         self.assertEqual([m["content"] for m in shell("history",sid)],
                                          ["你好","已收到","继续","已收到"])
