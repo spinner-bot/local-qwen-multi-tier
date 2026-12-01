@@ -1,6 +1,6 @@
 "use strict";
 const el = id => document.getElementById(id);
-const state = {token:"", session:null, sessions:[], query:"", busy:false, abort:null, timer:null, retry:null};
+const state = {token:"", session:null, sessions:[], query:"", busy:false, abort:null, timer:null, awaitingText:false, retry:null};
 let noticeTimer;
 
 function notice(message) {
@@ -10,7 +10,8 @@ function notice(message) {
   noticeTimer = setTimeout(() => el("notice").hidden = true, 8000);
 }
 function logout() {
-  clearInterval(state.timer);
+  clearTimeout(state.timer);
+  state.timer = null;
   if (state.abort) state.abort.abort();
   Object.assign(state, {token:"", session:null, sessions:[], query:"", retry:null});
   el("workspace").hidden = el("logout").hidden = true;
@@ -67,10 +68,29 @@ function form(id, job) {
 }
 async function refreshStatus() {
   const token = state.token;
+  const controller = state.abort;
   const s = await api("/api/status");
   if (!token || token !== state.token) return;
   const load = s.loading ? "加载 "+s.loading : (s.model || "模型待机");
   el("runtime").textContent = s.user+" · "+load+(s.waiting ? " · 等待 "+s.waiting : "");
+  if (!controller || controller !== state.abort || !state.awaitingText || !state.session) return;
+  const request = (s.requests || []).find(row => row.session_id === state.session.id);
+  if (!request) return;
+  const stages = {queued:"排队第 "+request.queue_position+" 位", loading:"正在加载 "+request.model.toUpperCase(),
+                  running:"模型已就绪，等待首段回答"};
+  el("pending").textContent = stages[request.state]+" · 已用 "+request.elapsed_seconds+" 秒";
+}
+function pollStatus(interval) {
+  clearTimeout(state.timer);
+  const tick = async () => {
+    const timer = state.timer;
+    try { await refreshStatus(); }
+    catch (error) { if (state.timer === timer) notice(error.message); }
+    finally {
+      if (state.timer === timer && state.token) state.timer = setTimeout(tick, interval);
+    }
+  };
+  if (state.token) state.timer = setTimeout(tick, interval);
 }
 function renderSessions() {
   el("sessions").replaceChildren(...state.sessions.map(s => {
@@ -155,7 +175,7 @@ form("access",async () => {
   el("token").value="";
   el("login").hidden=true;
   el("workspace").hidden=el("logout").hidden=false;
-  state.timer=setInterval(() => refreshStatus().catch(e => notice(e.message)),5000);
+  pollStatus(5000);
 });
 el("logout").onclick=logout;
 form("create",async () => {
@@ -212,6 +232,8 @@ form("compose",async () => {
   if (!content || !state.session) return;
   const id=state.session.id;
   state.abort=new AbortController();
+  state.awaitingText=true;
+  pollStatus(1000);
   el("cancel").hidden=false; el("pending").textContent="正在等待模型回答…";
   const history = el("messages");
   const question = message({role:"user", content});
@@ -228,7 +250,11 @@ form("compose",async () => {
     const answer = await readAnswer(response, text => {
       const follow = history.scrollHeight-history.scrollTop-history.clientHeight < 40;
       preview.lastChild.appendData(text);
-      el("pending").textContent="正在回答…";
+      if (state.awaitingText) {
+        state.awaitingText=false;
+        pollStatus(5000);
+        el("pending").textContent="正在回答…";
+      }
       if (follow) history.scrollTop=history.scrollHeight;
     });
     committed=true;
@@ -244,7 +270,8 @@ form("compose",async () => {
     }
   } finally {
     if (!committed) { question.remove(); preview.remove(); }
-    state.abort=null; el("cancel").hidden=true; el("pending").textContent="";
+    state.awaitingText=false; state.abort=null; pollStatus(5000);
+    el("cancel").hidden=true; el("pending").textContent="";
   }
 });
 el("cancel").onclick=() => { if (state.abort) state.abort.abort(); };
