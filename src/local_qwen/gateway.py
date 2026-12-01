@@ -1,7 +1,6 @@
 """Authenticated inference API backed by the local tier scheduler."""
 import asyncio
 import fcntl
-import uuid
 from pathlib import Path
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 
@@ -16,7 +15,7 @@ from .config import load_tiers
 from .context_window import discard_old_pairs, exceeded
 from .model_catalogue import ModelCatalogue
 from .protocol import Completion
-from .http_limits import RequestLimits
+from .http_limits import CompletionRequestID, RequestLimits
 from .turn_stream import OwnedStream
 from .workspace_api import workspace_router
 from .scheduler import Capacity, Scheduler
@@ -48,6 +47,7 @@ def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_
     app = FastAPI(title="本地 Qwen", lifespan=lifespan, docs_url=None, redoc_url=None)
 
     app.add_middleware(RequestLimits)
+    app.add_middleware(CompletionRequestID)
 
     def identity(request: Request):
         scheme, _, token = request.headers.get("Authorization", "").partition(" ")
@@ -126,8 +126,8 @@ def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_
             yield upstream, omitted
 
     @app.post("/v1/chat/completions")
-    async def complete(body: Completion, user=Depends(identity)):
-        request_id = uuid.uuid4().hex
+    async def complete(body: Completion, request: Request, user=Depends(identity)):
+        request_id = request.state.completion_request_id
         async with AsyncExitStack() as resources:
             upstream, _ = await resources.enter_async_context(open_completion(body, user, request_id=request_id))
             if body.stream:
@@ -135,7 +135,6 @@ def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_
                                        media_type="text/event-stream")
             else:
                 response = Response(await upstream.aread(), media_type="application/json")
-            response.headers["X-Request-ID"] = request_id
             return response
 
     app.include_router(workspace_router(accounts, identity, open_completion, tiers))
