@@ -15,7 +15,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         previous = root/"v1.7"
-        subprocess.run(["git","-c","advice.detachedHead=false","clone","--local","--quiet","--branch",
+        subprocess.run(["git","-c","advice.detachedHead=false","clone","--no-hardlinks","--quiet","--branch",
                         "manager-v1.7.0",REPO_ROOT,previous],check=True)
         source = root/"workspace"
         def command(repo,*args,workspace=source):
