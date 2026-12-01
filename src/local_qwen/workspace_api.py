@@ -80,7 +80,8 @@ def workspace_router(accounts, identity, forward, tiers):
             if receipt:
                 if receipt["fingerprint"] != fingerprint:
                     raise HTTPException(409, "相同请求键已经用于其他内容")
-                return {"role":"assistant", "content":receipt["content"]}
+                return {"role":"assistant", "content":receipt["content"],
+                        "omitted_history_turns":receipt["omitted_turns"]}
         key = user.id, sid
         if key in writing:
             raise HTTPException(409, "此对话正在生成")
@@ -102,10 +103,11 @@ def workspace_router(accounts, identity, forward, tiers):
                     raise ValueError("empty")
             except (ValueError, TypeError, KeyError, IndexError):
                 raise HTTPException(502, "模型返回了空白或无效回答")
+            omitted = int(result.headers.get("X-Omitted-History-Turns", 0))
             store.append_turn(sid, body.content, answer, request_key=request_key,
-                              fingerprint=fingerprint)
+                              fingerprint=fingerprint, omitted_turns=omitted)
             return {"role":"assistant","content":answer,
-                    "omitted_history_turns":int(result.headers.get("X-Omitted-History-Turns", 0))}
+                    "omitted_history_turns":omitted}
         finally:
             writing.discard(key)
 
