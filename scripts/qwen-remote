@@ -204,7 +204,8 @@ def check_models(args, api):
             for check in checks:
                 first = "" if "first_content_ms" not in check else f"  首段 {check['first_content_ms']} ms"
                 detail = check.get("detail", check.get("answer", ""))
-                print(f"  {check['case']}  {check['elapsed_ms']} ms{first}  {detail}", flush=True)
+                receipt = check.get("request_id") or "未取得"
+                print(f"  {check['case']}  {check['elapsed_ms']} ms{first}  {detail}  请求 {receipt}", flush=True)
     report["counts"] = counts
     if args.json:
         emit(report, True)
