@@ -83,11 +83,21 @@ class StoreForkTests(unittest.TestCase):
         self.assertTrue(self.store.fork_session(self.sid, "l2", "retry")[1])
 
     def test_preexisting_database_without_receipt_schema(self):
-        with sqlite3.connect(self.store.path) as db:
-            db.execute("DROP TABLE fork_receipts")
-        reopened = ConversationStore(self.store.path)
-        child, _ = reopened.fork_session(self.sid, "l3")
-        self.assertEqual(reopened.history(child["id"]), reopened.history(self.sid))
+        path = self.store.path.with_name("older.sqlite")
+        with sqlite3.connect(path) as db:
+            db.executescript("""
+                CREATE TABLE sessions(id TEXT PRIMARY KEY,tier TEXT,title TEXT,created_at TEXT,updated_at TEXT);
+                CREATE TABLE messages(id INTEGER PRIMARY KEY,session_id TEXT,role TEXT,content TEXT,created_at TEXT);
+                INSERT INTO sessions VALUES ('old','l1','原始标题','created','updated');
+                INSERT INTO messages VALUES (41,'old','user','原始问','before');
+                INSERT INTO messages VALUES (42,'old','assistant','原始答','after');
+            """)
+        reopened = ConversationStore(path)
+        child, _ = reopened.fork_session("old", "l3")
+        self.assertEqual(reopened.history(child["id"]), reopened.history("old"))
+        self.assertEqual(reopened.messages_after("old", 0, 10)[1],
+                         {"id":42, "role":"assistant", "content":"原始答", "created_at":"after"})
+        self.assertEqual(reopened.messages_after(child["id"], 0, 10)[1]["origin_tier"], "l1")
 
 
 class ApiForkTests(unittest.TestCase):
