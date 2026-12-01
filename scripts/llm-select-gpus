@@ -17,10 +17,15 @@ fi
 
 lock_dir="${QWEN_GPU_LEASE_DIR:-/data/Users/zrh/run/llm/gpu-leases}"
 groups_file="$(dirname "${BASH_SOURCE[0]}")/../config/gpu-groups"
+[[ -s "$groups_file" && -r "$groups_file" ]] || { printf '无法读取物理卡组配置\n' >&2; exit 2; }
 declare -A device_group=() seen=() group_cards=() group_counts=()
 while read -r -a members; do
   (( ${#members[@]} )) || continue
   for card in "${members[@]}"; do
+    if [[ ! "$card" =~ ^(0|[1-9][0-9]*)$ || -v device_group[$card] ]]; then
+      printf '物理卡组成员无效或重复: %s\n' "$card" >&2
+      exit 2
+    fi
     device_group[$card]=${members[0]}
   done
 done < "$groups_file"
