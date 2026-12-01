@@ -17,6 +17,7 @@ from local_qwen.gateway import create_app
 CPU_ADAPTER = r'''#!/usr/bin/env python3
 import json, os, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
+os.environ["CUDA_VISIBLE_DEVICES"] = ""
 import torch
 from transformers import AutoModelForImageTextToText, AutoTokenizer
 torch.set_num_threads(4)
@@ -61,17 +62,31 @@ def main():
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         with patch.dict(os.environ, {"VLLM_BIN":str(adapter), "PATH":str(root)+":"+os.environ["PATH"],
-                                     "LLM_GPU_POOL":"0", "CUDA_VISIBLE_DEVICES":""}):
+                                     "LLM_GPU_POOL":"0", "QWEN_GPU_LEASE_DIR":str(root / "leases"),
+                                     "CUDA_VISIBLE_DEVICES":""}):
             accounts = Accounts(root / "state")
             auth = {"Authorization":"Bearer " + accounts.issue("验收")}
             try:
-                with TestClient(create_app(accounts, backend_port=port, idle=0)) as client:
+                with TestClient(create_app(accounts, backend_port=port, idle=1)) as client:
                     response = client.post("/v1/chat/completions", headers=auth,
                         json={"model":"l1","messages":[{"role":"user","content":"只输出 1+1 的阿拉伯数字结果。"}]})
                     response.raise_for_status()
                     answer = response.json()["choices"][0]["message"]["content"].strip()
                     assert "2" in answer, answer
                     print("L1 CPU 实际回答", repr(answer))
+                    client.put("/api/memories", headers=auth, json={"project":"验收",
+                               "key":"用户代号","value":"琥珀"}).raise_for_status()
+                    session = client.post("/api/sessions", headers=auth,
+                                          json={"project":"验收","model":"l1"})
+                    session.raise_for_status()
+                    route = "/api/sessions/"+session.json()["id"]
+                    turn = client.post(route+"/turns", headers=auth,
+                                       json={"content":"我的代号是什么？请只输出代号。"})
+                    turn.raise_for_status()
+                    recalled = turn.json()["content"].strip()
+                    assert "琥珀" in recalled, recalled
+                    print("L1 从项目记忆回答",repr(recalled))
+                    assert client.get(route,headers=auth).json()["messages"][-1]["content"] == turn.json()["content"]
                     for _ in range(100):
                         if client.get("/api/status", headers=auth).json()["model"] is None:
                             break

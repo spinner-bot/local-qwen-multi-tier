@@ -99,7 +99,8 @@ fi
 
 selector_args=("$TP")
 (( ALLOW_BUSY == 0 )) || selector_args+=(--allow-busy)
-GPUS=$("$SCRIPT_DIR/llm-select-gpus" "${selector_args[@]}") || die "无法为 $tier 分配 $TP 张空闲 GPU"
+source "$SCRIPT_DIR/gpu-lease.sh"
+reserve_gpus "${selector_args[@]}" || die "无法为 $tier 分配 $TP 张空闲 GPU"
 IFS=',' read -r -a gpu_list <<< "$GPUS"
 (( ${#gpu_list[@]} == TP )) || die "动态分配到的 GPU 数(${#gpu_list[@]}) 与 TP($TP) 不匹配"
 

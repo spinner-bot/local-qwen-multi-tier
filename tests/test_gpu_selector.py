@@ -27,6 +27,7 @@ class GpuSelectorTests(unittest.TestCase):
         fake.chmod(0o755)
         self.env = {**os.environ, "PATH": f"{self.bin_dir}:{os.environ['PATH']}"}
         self.env.pop("LLM_GPU_POOL", None)
+        self.env["QWEN_GPU_LEASE_DIR"] = str(self.bin_dir / "leases")
 
     def tearDown(self):
         self.temp_dir.cleanup()
@@ -48,6 +49,26 @@ class GpuSelectorTests(unittest.TestCase):
         result = self.run_selector(1, "3")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "3")
+
+    def test_duplicate_or_unknown_state_never_allocates(self):
+        self.assertNotEqual(self.run_selector(2, "2,2").returncode, 0)
+        fake = self.bin_dir / "nvidia-smi"
+        fake.write_text("#!/bin/sh\ncase \"$*\" in *memory.used*) echo 123;; *) exit 1;; esac\n")
+        self.assertNotEqual(self.run_selector(1, "2").returncode, 0)
+
+    def test_reservation_survives_exec_and_releases_on_exit(self):
+        env = {**self.env, "SCRIPT_DIR":str(SELECTOR.parent), "LLM_GPU_POOL":"2,3"}
+        script = 'source "$SCRIPT_DIR/gpu-lease.sh"; reserve_gpus 1 || exit 1; echo "$GPUS"; exec sleep 60'
+        holder = subprocess.Popen(["bash","-c",script], env=env, stdout=subprocess.PIPE,text=True)
+        try:
+            self.assertEqual(holder.stdout.readline().strip(), "2")
+            self.assertEqual(self.run_selector(1,"2,3").stdout.strip(), "3")
+            self.assertNotEqual(self.run_selector(2,"2,3").returncode, 0)
+        finally:
+            holder.terminate()
+            holder.wait(timeout=3)
+            holder.stdout.close()
+        self.assertEqual(self.run_selector(2,"2,3").stdout.strip(), "2,3")
 
     def test_fails_when_pool_has_too_few_free_cards(self):
         result = self.run_selector(1, "1")
