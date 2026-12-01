@@ -80,7 +80,7 @@ def main():
     serve.add_argument("--port", type=int, default=8120)
     serve.add_argument("--backend-port", type=int, default=8129)
     serve.add_argument("--idle-seconds", type=int, default=60)
-    serve.add_argument("--import-max-mib", type=int, default=256, help="单份会话导入上限（MiB）")
+    serve.add_argument("--import-max-mib", type=int, default=256, help="单份会话或记忆导入上限（MiB）")
     args = parser.parse_args()
     if args.command == "serve":
         import uvicorn
