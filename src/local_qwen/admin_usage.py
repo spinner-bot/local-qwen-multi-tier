@@ -4,7 +4,7 @@ from contextlib import closing
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from .accounts import workspace_path
+from .accounts import valid_username, workspace_path
 from .store import database_busy, readonly
 from .usage import add_counts, empty_totals, usage_period, usage_report
 
@@ -17,9 +17,15 @@ def account_roster(root, user):
         params = (user,)
     try:
         with closing(readonly(root / "accounts.sqlite3", timeout=1)) as db:
+            db.execute("PRAGMA trusted_schema=OFF")
+            db.execute("BEGIN")
+            if db.execute("SELECT type FROM sqlite_master WHERE name='accounts'").fetchone() != ("table",):
+                raise ValueError("账号注册表缺少账号表")
             rows = db.execute(sql + " ORDER BY name", params).fetchall()
     except (OSError, sqlite3.Error) as exc:
         raise ValueError("账号注册表不可读，请检查工作目录或稍后重试") from exc
+    if any(not valid_username(name) for _, name, _ in rows):
+        raise ValueError("账号注册表含无效用户名")
     if user is not None and not rows:
         raise ValueError("用户不存在")
     return rows
