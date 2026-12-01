@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field, StringConstraints
+from starlette.responses import StreamingResponse
 
 from .protocol import Completion
 from .store import MemoryChanged, MemoryFull, memory_revision
@@ -81,7 +82,9 @@ def workspace_router(accounts, identity, open_completion, tiers):
             raise HTTPException(404, "会话或消息不存在")
         return page
 
-    @router.get("/sessions/{sid}/export")
+    @router.get("/sessions/{sid}/export", response_class=StreamingResponse,
+                responses={200: {"content": {"text/plain": {"schema": {"type": "string"}},
+                                             "application/json": {"schema": {"type": "object"}}}}})
     def export_session(sid: str, file_format: Literal["txt", "json"] = Query("txt", alias="format"),
                        store=Depends(space)):
         with ExitStack() as files, store.transcript(sid) as snapshot:
