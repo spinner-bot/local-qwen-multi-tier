@@ -510,6 +510,10 @@ def main():
     projects = sub.add_parser("projects", help="按名称列出个人工作区的项目及会话数")
     projects.add_argument("--after", help="从此项目名称之后继续，空字符串代表未分项目")
     projects.add_argument("--limit", type=int, default=100, help="每页 1–200 个项目")
+    scopes = sub.add_parser("memory-scopes", help="查找有已存记忆的个人范围和项目")
+    scopes.add_argument("--search", default="", help="按范围名称查找包含的原文")
+    scopes.add_argument("--after", help="从上页游标之后继续，空字符串表示个人范围之后")
+    scopes.add_argument("--limit", type=int, default=50, help="每页 1–200 个范围")
     sessions = sub.add_parser("sessions")
     sessions.add_argument("--project", help="精确项目名称，传空字符串只查未分项目的会话")
     sessions.add_argument("--offset",type=int,default=0)
@@ -726,6 +730,26 @@ def main():
                     if usage_label(row):
                         role += " · " + usage_label(row)
                     emit([[role, row["content"]]], False)
+        elif args.cmd == "memory-scopes":
+            params = {"q": args.search, "limit": args.limit}
+            if args.after is not None:
+                params["after"] = args.after
+            try:
+                page = api.call("/api/memory-scopes?" + urlencode(params))
+            except GatewayError as exc:
+                if exc.status in (404, 405):
+                    raise ValueError("当前网关不支持记忆范围目录，请升级网关") from None
+                raise
+            if args.json:
+                emit(page, True)
+            else:
+                for row in page["scopes"]:
+                    label = "项目 " + json.dumps(row["project"], ensure_ascii=False) if row["project"] else "个人"
+                    print(label, row["memory_count"], "条记忆")
+                if not page["scopes"]:
+                    print("没有匹配的记忆范围")
+                if page["next_after"] is not None:
+                    print("下一页游标", json.dumps(page["next_after"], ensure_ascii=False))
         elif args.cmd == "memories":
             rows = api.call("/api/memories?"+urlencode({"project":args.project}))
             emit(rows if args.json else [[r["key"],r["value"]] for r in rows],args.json)
