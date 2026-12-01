@@ -718,7 +718,14 @@ el("remove").onclick = () => {
   resetDelete();
   const {id, title} = state.session;
   deleteReview = {id, title, latest_id:state.lastMessage};
-  el("delete-summary").textContent = "将删除「"+(title || "未命名会话")+"」和其中全部已保存的问答。此操作无法撤销。";
+  const last = el("messages").lastElementChild;
+  let preview = "当前页面尚无消息。";
+  if (last) {
+    const content = last.textContent.slice(last.firstChild.textContent.length);
+    const excerpt = content.match(/^.{0,120}/su)[0];
+    preview = "页面最后一条消息："+excerpt+(excerpt.length < content.length ? "…" : "");
+  }
+  el("delete-summary").textContent = "将删除「"+(title || "未命名会话")+"」和全部已保存的问答。此操作无法撤销。\n\n"+preview;
   el("delete-dialog").showModal();
   el("delete-cancel").focus();
 };
