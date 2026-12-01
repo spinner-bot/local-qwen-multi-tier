@@ -5,12 +5,12 @@ import tempfile
 from contextlib import AsyncExitStack, ExitStack
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from pydantic import BaseModel, Field, StringConstraints
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.responses import StreamingResponse
 
 from .protocol import Completion
-from .store import MemoryChanged, MemoryFull, memory_revision
+from .store import ForkConflict, ForkDeleted, MemoryChanged, MemoryFull, memory_revision
 from .transcript import write_transcript
 from .turn_stream import NDJSON, OwnedStream, replay_turn, stream_turn
 
@@ -20,6 +20,14 @@ Key = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_
 Content = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=24000)]
 Cursor = Annotated[int | None, Query(ge=1, le=2**63 - 1)]
 ExpectedRevision = Annotated[str | None, Header(alias="X-Memory-Revision", pattern=r"^(absent|[0-9a-f]{64})$")]
+
+
+RequestKey = Annotated[str, Header(alias="Idempotency-Key", max_length=96, pattern=r"^[A-Za-z0-9._-]*$")]
+
+
+class ForkSession(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    model: str
 
 
 class NewSession(BaseModel):
@@ -56,13 +64,33 @@ def workspace_router(accounts, identity, open_completion, tiers):
                  q: str = Query("", max_length=128), store=Depends(space)):
         return store.search_sessions(q, limit, offset)
 
+    def permit_model(model, user):
+        if model not in tiers:
+            raise HTTPException(404, "未知模型")
+        if not user.permits(model):
+            raise HTTPException(403, "账号无权使用该模型")
+
     @router.post("/sessions", status_code=201)
     def create(body: NewSession, user=Depends(identity), store=Depends(space)):
-        if body.model not in tiers:
-            raise HTTPException(404, "未知模型")
-        if not user.permits(body.model):
-            raise HTTPException(403, "账号无权使用该模型")
+        permit_model(body.model, user)
         return store.session(store.create_session(body.model, body.project))
+
+    @router.post("/sessions/{sid}/fork", status_code=201, responses={200: {"description": "取回同一分支"}})
+    def fork(sid: str, body: ForkSession, response: Response, request_key: RequestKey = "",
+             user=Depends(identity), store=Depends(space)):
+        permit_model(body.model, user)
+        try:
+            result = store.fork_session(sid, body.model, request_key)
+        except ForkConflict as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except ForkDeleted as exc:
+            raise HTTPException(410, str(exc)) from exc
+        if result is None:
+            raise HTTPException(404, "源会话不存在")
+        branch, created = result
+        response.status_code = 201 if created else 200
+        response.headers["Cache-Control"] = "private, no-store"
+        return branch
 
     @router.get("/sessions/{sid}")
     def detail(sid: str, after: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200),
@@ -114,8 +142,7 @@ def workspace_router(accounts, identity, open_completion, tiers):
     @router.post("/sessions/{sid}/turns", responses={200: {"content": {NDJSON: {}}}})
     async def turn(sid: str, body: Turn, user=Depends(identity), store=Depends(space),
                    accept: str = Header("application/json"),
-                   request_key: str = Header("", alias="Idempotency-Key", max_length=96,
-                                             pattern=r"^[A-Za-z0-9._-]*$")):
+                   request_key: RequestKey = ""):
         streaming = accept.strip().lower() == NDJSON
         session = find(store, sid)
         fingerprint = hashlib.sha256(body.model_dump_json().encode()).hexdigest()
