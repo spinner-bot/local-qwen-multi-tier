@@ -16,6 +16,10 @@ from .config import load_tiers, run_dir
 from .store import ConversationStore
 
 
+def manager_root() -> Path:
+    return Path(os.environ.get("QWEN_MANAGER_HOME", run_dir() / "manager"))
+
+
 @dataclass(frozen=True)
 class Account:
     id: str
@@ -29,7 +33,7 @@ class Account:
 
 class Accounts:
     def __init__(self, root: Path | None = None):
-        self.root = root or Path(os.environ.get("QWEN_MANAGER_HOME", run_dir() / "manager"))
+        self.root = root or manager_root()
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.root.chmod(0o700)
         self.path = self.root / "accounts.sqlite3"

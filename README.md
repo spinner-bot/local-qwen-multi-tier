@@ -47,6 +47,23 @@ scripts/qwen-remote remember --project 研发 术语 '本项目对该术语的�
 
 未收到终止事件就断线时，保留原问题和请求键。重新发送后，服务器会返回已保存的同一回答或重新生成。生成期间，另一终端仍能查看原历史，向同一会话发言或删除会话会收到 HTTP 409。
 
+### 备份和恢复工作区
+
+本机管理员可在线备份账号配置、个人和项目记忆、会话历史及请求回执。每个 SQLite 库都有一致的快照，不同账号的快照可能取自备份期间的不同时间。正式迁移需要全站同一时点时，先让在途请求结束，停止源网关并暂停账号配置变更，再做最终备份。
+
+```bash
+private=/data/Users/zrh/run/llm/backups
+mkdir -p -m 700 "$private"
+archive="$private/workspace-$(date +%Y%m%d-%H%M%S).zip"
+scripts/qwen-manager backup "$archive"
+restored=$(scripts/qwen-manager restore "$archive" --into "$private")
+QWEN_MANAGER_HOME="$restored" scripts/qwen-manager users
+QWEN_MANAGER_HOME="$restored" scripts/qwen-manager rotate alice
+QWEN_MANAGER_HOME="$restored" scripts/qwen-manager serve --port 8121 --backend-port 8130
+```
+
+`restore` 检查归档清单、各文件的 SHA-256、数据库完整性和账号归属，在指定父目录下建立新的私有工作区，并输出路径。上例在独立端口启动恢复副本。备份保留账号 ID、模型范围和额度。恢复后所有用户都需要管理员用 `rotate` 换发令牌。归档里含有可直接读取的对话和记忆，应存放在管理员能控制的存储位置。
+
 开发过程、验收记录与复验脚本保存在 [管理系统迭代](docs/管理系统迭代)。
 
 ## 分级

@@ -1,7 +1,11 @@
 """Local management commands."""
 import argparse
+import sqlite3
+import zipfile
+from pathlib import Path
 
-from .accounts import Accounts
+from .accounts import Accounts, manager_root
+from .backup import backup, restore
 
 
 def main():
@@ -15,6 +19,11 @@ def main():
     access.add_argument("user")
     access.add_argument("--models", help="逗号分隔模型列表，或 all / none")
     access.add_argument("--limit", type=int, help="1 到 32")
+    snapshot = commands.add_parser("backup", help="把账号配置、会话和记忆备份到新文件")
+    snapshot.add_argument("archive", type=Path)
+    recover = commands.add_parser("restore", help="校验备份并恢复到新的私有工作区")
+    recover.add_argument("archive", type=Path)
+    recover.add_argument("--into", type=Path, required=True, help="用于创建新工作区的父目录")
     serve = commands.add_parser("serve", help="启动本地管理网关")
     serve.add_argument("--port", type=int, default=8120)
     serve.add_argument("--backend-port", type=int, default=8129)
@@ -30,8 +39,14 @@ def main():
         uvicorn.run(app, host="127.0.0.1", port=args.port, access_log=False,
                     proxy_headers=False, limit_concurrency=128)
         return
-    accounts = Accounts()
     try:
+        if args.command == "backup":
+            print(backup(manager_root(), args.archive).resolve())
+            return
+        if args.command == "restore":
+            print(restore(args.archive, args.into).resolve())
+            return
+        accounts = Accounts()
         if args.command == "users":
             for user in accounts.list_users():
                 models = user["models"]
@@ -45,7 +60,7 @@ def main():
                 parser.exit(1, "用户没有有效令牌\n")
         else:
             print(accounts.issue(args.user, rotate=args.command == "rotate"))
-    except ValueError as exc:
+    except (ValueError, OSError, sqlite3.Error, zipfile.BadZipFile) as exc:
         parser.exit(2, f"{exc}\n")
 
 
