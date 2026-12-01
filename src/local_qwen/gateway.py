@@ -58,11 +58,11 @@ def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_
 
     @app.exception_handler(Capacity)
     async def capacity(request, exc):
-        return JSONResponse({"detail": str(exc)}, 429, headers={"Retry-After": "2"})
+        return JSONResponse({"detail": str(exc), "code": "queue_full"}, 429, headers={"Retry-After": "2"})
 
     @app.exception_handler(Unavailable)
     async def unavailable(request, exc):
-        return JSONResponse({"detail": str(exc)}, 503)
+        return JSONResponse({"detail": str(exc), "code": exc.code}, 503)
 
     @app.exception_handler(httpx.TransportError)
     async def transport_error(request, exc):
