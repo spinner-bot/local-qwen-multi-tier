@@ -56,6 +56,7 @@ function logout(reason="") {
   usageSequence++;
   el("usage-panel").open = false;
   el("usage-days").value = "30";
+  el("usage-through").value = "";
   el("usage-summary").textContent = "";
   el("usage-models").replaceChildren();
   el("model-details").open = false;
@@ -312,7 +313,9 @@ async function refreshUsage() {
   summary.textContent = "正在读取用量…";
   models.replaceChildren();
   try {
-    const report = await api("/api/usage?days="+encodeURIComponent(el("usage-days").value));
+    const params = new URLSearchParams({days:el("usage-days").value});
+    if (el("usage-through").value) params.set("through", el("usage-through").value);
+    const report = await api("/api/usage?"+params);
     if (sequence !== usageSequence) return;
     const total = report.totals;
     function describe(row) {
@@ -333,7 +336,7 @@ async function refreshUsage() {
   }
 }
 el("usage-panel").ontoggle = refreshUsage;
-el("usage-days").onchange = refreshUsage;
+el("usage-days").onchange = el("usage-through").onchange = refreshUsage;
 el("usage-refresh").onclick = refreshUsage;
 function markAnswerDetails(label, row) {
   if (row.usage) label.textContent += " · "+measuredTokens(row.usage);
