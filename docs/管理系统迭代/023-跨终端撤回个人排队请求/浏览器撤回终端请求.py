@@ -46,9 +46,9 @@ def verify(tab, accounts, token, url):
                     if os.environ.get("QWEN_QUEUE_WITHDRAW_SCREENSHOT"):
                         shot = tab.call("Page.captureScreenshot",format="png")
                         Path(os.environ["QWEN_QUEUE_WITHDRAW_SCREENSHOT"]).write_bytes(base64.b64decode(shot["data"]))
-                    for kind in ("keyDown","keyUp"):
-                        tab.call("Input.dispatchKeyEvent",type=kind,key="Enter",code="Enter",
-                                 windowsVirtualKeyCode=13,nativeVirtualKeyCode=13)
+                    enter = dict(key="Enter",code="Enter",windowsVirtualKeyCode=13,nativeVirtualKeyCode=13)
+                    tab.call("Input.dispatchKeyEvent",type="keyDown",text="\r",**enter)
+                    tab.call("Input.dispatchKeyEvent",type="keyUp",**enter)
                     tab.wait("el('queue-empty').hidden===false && el('notice').textContent.includes('已撤回')")
                     out, err = origin.communicate(timeout=5)
                     assert origin.returncode != 0 and "撤回" in err and not out.strip()
