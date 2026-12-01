@@ -1,8 +1,9 @@
+import asyncio
 import hashlib
 import json
 import re
 import tempfile
-from contextlib import AsyncExitStack, ExitStack
+from contextlib import AsyncExitStack, ExitStack, contextmanager
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
@@ -50,6 +51,32 @@ def workspace_router(accounts, identity, open_completion, tiers):
     router = APIRouter(prefix="/api")
     writing = set()
 
+    @contextmanager
+    def claim(key):
+        if key in writing:
+            raise HTTPException(409, "此会话正在写入")
+        writing.add(key)
+        pending = None
+
+        async def persist(method, *args):
+            nonlocal pending
+            pending = asyncio.create_task(asyncio.to_thread(method, *args))
+            return await asyncio.shield(pending)
+
+        def release(task):
+            writing.discard(key)
+            if task is not None and not task.cancelled():
+                task.exception()  # Also retrieve failures after a client disconnects.
+
+        try:
+            yield persist
+        finally:
+            # An already-started SQLite transaction can outlive its HTTP client.
+            if pending is not None and not pending.done():
+                pending.add_done_callback(release)
+            else:
+                release(pending)
+
     def space(user=Depends(identity)):
         return accounts.workspace(user)
 
@@ -58,6 +85,16 @@ def workspace_router(accounts, identity, open_completion, tiers):
         if session is None:
             raise HTTPException(404, "会话不存在")
         return session
+
+    def turn_messages(store, session, content):
+        notes = {x["key"]: x["value"] for x in store.memories()}
+        if session["project"]:
+            notes.update({x["key"]: x["value"] for x in store.memories(session["project"])})
+        prompt = "你是本地中文助手。"
+        if notes:
+            prompt += "以下是用户保存的背景资料。\n" + json.dumps(notes, ensure_ascii=False)
+        return [{"role":"system","content":prompt}, *store.history(session["id"]),
+                {"role":"user","content":content}]
 
     @router.get("/sessions")
     def sessions(limit: int = Query(30, ge=1, le=100), offset: int = Query(0, ge=0),
@@ -134,41 +171,35 @@ def workspace_router(accounts, identity, open_completion, tiers):
 
     @router.delete("/sessions/{sid}", status_code=204)
     async def remove(sid: str, user=Depends(identity), store=Depends(space)):
-        if (user.id, sid) in writing:
-            raise HTTPException(409, "此对话正在生成")
-        if not store.delete_session(sid):
-            raise HTTPException(404, "会话不存在")
+        with claim((user.id, sid)) as persist:
+            if not await persist(store.delete_session, sid):
+                raise HTTPException(404, "会话不存在")
 
     @router.post("/sessions/{sid}/turns", responses={200: {"content": {NDJSON: {}}}})
     async def turn(sid: str, body: Turn, user=Depends(identity), store=Depends(space),
                    accept: str = Header("application/json"),
                    request_key: RequestKey = ""):
         streaming = accept.strip().lower() == NDJSON
-        session = find(store, sid)
-        fingerprint = hashlib.sha256(body.model_dump_json().encode()).hexdigest()
-        if request_key:
-            receipt = store.receipt(sid, request_key)
-            if receipt:
-                if receipt["fingerprint"] != fingerprint:
-                    raise HTTPException(409, "相同请求键已经用于其他内容")
-                if streaming:
-                    return replay_turn(receipt["content"], receipt["omitted_turns"])
-                return {"role":"assistant", "content":receipt["content"],
-                        "omitted_history_turns":receipt["omitted_turns"]}
         key = user.id, sid
-        if key in writing:
-            raise HTTPException(409, "此对话正在生成")
+        fingerprint = hashlib.sha256(body.model_dump_json().encode()).hexdigest()
         async with AsyncExitStack() as resources:
-            writing.add(key)
-            resources.callback(writing.discard, key)
-            notes = {x["key"]: x["value"] for x in store.memories()}
-            if session["project"]:
-                notes.update({x["key"]: x["value"] for x in store.memories(session["project"])})
-            prompt = "你是本地中文助手。"
-            if notes:
-                prompt += "以下是用户保存的背景资料。\n" + json.dumps(notes, ensure_ascii=False)
-            messages = [{"role":"system","content":prompt}, *store.history(sid),
-                        {"role":"user","content":body.content}]
+            # Reserve before yielding so a simultaneous retry cannot pass an outdated receipt check.
+            persist = resources.enter_context(claim(key)) if key not in writing else None
+            if persist is None and not request_key:
+                raise HTTPException(409, "此会话正在写入")
+            session = await asyncio.to_thread(find, store, sid)
+            if request_key:
+                receipt = await asyncio.to_thread(store.receipt, sid, request_key)
+                if receipt:
+                    if receipt["fingerprint"] != fingerprint:
+                        raise HTTPException(409, "相同请求键已经用于其他内容")
+                    if streaming:
+                        return replay_turn(receipt["content"], receipt["omitted_turns"])
+                    return {"role":"assistant", "content":receipt["content"],
+                            "omitted_history_turns":receipt["omitted_turns"]}
+            if persist is None:
+                raise HTTPException(409, "此会话正在写入")
+            messages = await asyncio.to_thread(turn_messages, store, session, body.content)
             completion = Completion(model=session["tier"], messages=messages, max_tokens=body.max_tokens,
                                     stream=streaming)
             upstream, omitted = await resources.enter_async_context(
@@ -179,14 +210,14 @@ def workspace_router(accounts, identity, open_completion, tiers):
                                   fingerprint=fingerprint, omitted_turns=omitted)
 
             if streaming:
-                return OwnedStream(stream_turn(upstream, save, omitted), resources.pop_all(), media_type=NDJSON)
+                return OwnedStream(stream_turn(upstream, save, omitted, persist=persist), resources.pop_all(), media_type=NDJSON)
             try:
                 answer = json.loads(await upstream.aread())["choices"][0]["message"]["content"]
                 if not isinstance(answer, str) or not answer.strip():
                     raise ValueError("empty")
             except (ValueError, TypeError, KeyError, IndexError):
                 raise HTTPException(502, "模型返回了空白或无效回答")
-            save(answer)
+            await persist(save, answer)
             return {"role":"assistant","content":answer,
                     "omitted_history_turns":omitted}
 

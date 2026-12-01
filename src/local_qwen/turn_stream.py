@@ -1,4 +1,5 @@
 """Streaming resources and the committed-turn protocol used by the workbench."""
+import asyncio
 import json
 import logging
 import re
@@ -6,6 +7,8 @@ import sqlite3
 
 import httpx
 from starlette.responses import StreamingResponse
+
+from .store import database_busy
 
 
 NDJSON = "application/x-ndjson"
@@ -90,7 +93,7 @@ async def answer_fragments(upstream):
     raise ValueError("missing end of stream")
 
 
-async def stream_turn(upstream, save, omitted):
+async def stream_turn(upstream, save, omitted, *, persist=asyncio.to_thread):
     parts = []
     try:
         async for text in answer_fragments(upstream):
@@ -103,8 +106,11 @@ async def stream_turn(upstream, save, omitted):
         yield frame("error", detail="模型回复中断，请重试此问题。")
         return
     try:
-        save(answer)
-    except sqlite3.Error:
+        await persist(save, answer)
+    except sqlite3.Error as exc:
+        if database_busy(exc):
+            yield frame("error", detail="数据库正忙，回答尚未保存，可用原请求键重试。", code="database_busy")
+            return
         logging.getLogger(__name__).exception("会话回答写入失败")
         yield frame("error", detail="回答保存失败，请重试此问题。")
         return

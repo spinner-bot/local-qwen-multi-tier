@@ -75,6 +75,8 @@ scripts/qwen-remote --json memories --project 研发
 
 其他客户端可调用 `GET /api/sessions/{id}/history`。默认取最新一页，`limit` 范围为 1–200。`before` 或 `after` 读取指定消息之前或之后的一页，`through` 读取截至指定消息的记录并包含该消息。一次使用一个游标，值为当前会话的消息 ID。页面中的消息始终按时间升序，`has_older` 和 `has_newer` 表示两端是否还有记录。正文搜索结果的 `match_id` 可直接作为 `through` 使用。
 
+同一个人工作区有写事务时，其他终端可以读取此前已提交的历史、搜索结果、导出文件和记忆。实际写入等待 SQLite 锁超时时，网关返回 HTTP 503、`code=database_busy` 和 `Retry-After`。已经开始的会话流通过 `type=error` 通知客户端。重试同一问答时继续使用原请求键，服务端可取回已保存的回答。
+
 同一账号在其他终端发言后，前台网页每 5 秒检查当前会话的最新提交。正在追读时会补上新问答，阅读较早记录时可以用「回到最新」查看新增内容。切换设备发言、翻页和同步都保留网页里的未发送草稿。如果另一端删除了会话，网页会清除旧历史，草稿可以带到新建会话中发送。
 
 程序可通过 `GET /api/status?session_id=<会话ID>` 读取 `session.id`、`title` 和 `latest_id`。空会话的编号为 0，账号无法访问的会话返回 `session: null`。编号变化时用 `GET /api/sessions/{id}?after=<已读编号>&limit=40` 读取增量。远端脚本也可以运行 `qwen-remote --json status --session <会话ID>`。

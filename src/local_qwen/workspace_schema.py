@@ -1,0 +1,70 @@
+"""Recognize current conversation databases without starting a write transaction."""
+
+OBJECTS = {
+    "sessions": """CREATE TABLE IF NOT EXISTS sessions (
+        id TEXT PRIMARY KEY,
+        tier TEXT NOT NULL,
+        title TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )""",
+    "messages": """CREATE TABLE IF NOT EXISTS messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        role TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
+        content TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )""",
+    "messages_by_session": """CREATE INDEX IF NOT EXISTS messages_by_session
+        ON messages(session_id, id)""",
+    "memories": """CREATE TABLE IF NOT EXISTS memories (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )""",
+    "turn_receipts": """CREATE TABLE IF NOT EXISTS turn_receipts (
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        request_key TEXT NOT NULL, fingerprint TEXT NOT NULL,
+        answer_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+        PRIMARY KEY (session_id, request_key)
+    )""",
+    "fork_receipts": """CREATE TABLE IF NOT EXISTS fork_receipts (
+        source_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        request_key TEXT NOT NULL, tier TEXT NOT NULL,
+        branch_id TEXT UNIQUE REFERENCES sessions(id) ON DELETE SET NULL,
+        PRIMARY KEY (source_id, request_key)
+    )""",
+    "project_memories": """CREATE TABLE IF NOT EXISTS project_memories (
+        project TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+        PRIMARY KEY (project, key)
+    )""",
+}
+
+# Older installations predate these fields. The same definitions serve detection and repair.
+ADDED_COLUMNS = {
+    "sessions": {"project": "TEXT NOT NULL DEFAULT ''"},
+    "messages": {"origin_tier": "TEXT"},
+    "turn_receipts": {"omitted_turns": "INTEGER NOT NULL DEFAULT 0"},
+}
+
+
+def missing_columns(db):
+    for table, definitions in ADDED_COLUMNS.items():
+        existing = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+        for name, definition in definitions.items():
+            if name not in existing:
+                yield table, name, definition
+
+
+def ensure_workspace_schema(db):
+    existing = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type IN ('table','index')")}
+    if OBJECTS.keys() <= existing and next(missing_columns(db), None) is None:
+        return
+
+    # Another process may finish the migration between detection and taking this lock.
+    db.execute("BEGIN IMMEDIATE")
+    for statement in OBJECTS.values():
+        db.execute(statement)
+    for table, name, definition in list(missing_columns(db)):
+        db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
