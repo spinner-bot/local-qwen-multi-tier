@@ -168,7 +168,7 @@ async function refreshStatus() {
   appliedStatus = sequence;
   renderRequests(s.requests || []);
   const load = s.loading ? "加载 "+s.loading : (s.model || "模型待机");
-  el("runtime").textContent = s.user+" · "+load+(s.waiting ? " · 等待 "+s.waiting : "");
+  el("runtime").textContent = [s.user, s.device, load].filter(Boolean).join(" · ")+(s.waiting ? " · 等待 "+s.waiting : "");
   if (id && ownsView(id, epoch) && "session" in s) await followSession(id, epoch, s.session);
   if (!controller || controller !== state.abort || !state.awaitingText || !state.session) return;
   const request = (s.requests || []).find(row => row.session_id === state.session.id);
