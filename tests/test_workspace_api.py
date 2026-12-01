@@ -88,11 +88,16 @@ class WorkspaceTests(unittest.TestCase):
             self.assertTrue(self.started.wait(2))
             self.assertEqual(self.ask("two").status_code,409)
             self.assertEqual(self.client.delete(self.path,headers=self.a).status_code,409)
+            snapshot = self.client.get(self.path+"/export?format=json", headers=self.a)
+            self.assertEqual(snapshot.status_code, 200)
+            self.assertEqual(snapshot.json()["messages"], [])
         finally:
             self.resume.set()
             worker.join(5)
         self.assertEqual(responses[0].status_code,200)
         self.assertEqual(len(self.client.get(self.path,headers=self.a).json()["messages"]),2)
+        snapshot = self.client.get(self.path+"/export?format=json", headers=self.a).json()
+        self.assertEqual([item["content"] for item in snapshot["messages"]], ["one", "answer"])
 
 
 class MigrationTests(unittest.TestCase):
