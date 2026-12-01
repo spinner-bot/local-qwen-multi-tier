@@ -13,6 +13,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 from starlette.responses import JSONResponse, StreamingResponse
 
+from .memory_export import write_memories
 from .protocol import MAX_MESSAGE_CHARS, Completion
 from .store import (ForkConflict, ForkDeleted, ImportConflict, ImportDeleted, MemoryChanged, MemoryFull,
                     SessionChanged, TitleChanged, memory_revision)
@@ -345,6 +346,12 @@ def workspace_router(accounts, identity, open_completion, tiers, *, import_max_b
                 raise HTTPException(502, "模型返回了空白或无效回答")
             await persist(save, answer, reason, measured)
             return {"role":"assistant","content":answer, **turn_metadata(omitted, reason, context, measured)}
+
+    @router.get("/memories/export", response_class=StreamingResponse,
+                responses={200: {"content": {"application/json": {"schema": {"type": "object"}}}}})
+    def export_memories(store=Depends(space)):
+        with store.memory_snapshot() as rows:
+            return file_response("qwen-memories.json", "application/json", write_memories, rows)
 
     @router.get("/memories")
     def memories(project: Project = "", store=Depends(space)):
