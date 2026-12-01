@@ -1,0 +1,11 @@
+test_interrupted_transfer_unexpected_type_and_legacy_route (test_memory_export.MemoryDownloadTests.test_interrupted_transfer_unexpected_type_and_legacy_route) ... ok
+test_stdout_and_private_new_file (test_memory_export.MemoryDownloadTests.test_stdout_and_private_new_file) ... ok
+test_archive_includes_orphan_projects_and_only_explicit_owned_memories (test_memory_export.MemoryExportTests.test_archive_includes_orphan_projects_and_only_explicit_owned_memories) ... ok
+test_both_scopes_see_one_wal_snapshot_and_read_no_conversation_tables (test_memory_export.MemoryExportTests.test_both_scopes_see_one_wal_snapshot_and_read_no_conversation_tables) ... ok
+test_failed_serialization_closes_temporary_file_and_releases_snapshot (test_memory_export.MemoryExportTests.test_failed_serialization_closes_temporary_file_and_releases_snapshot) ... ok
+test_spill_and_disconnect_close_archive_after_sqlite_is_released (test_memory_export.MemoryExportTests.test_spill_and_disconnect_close_archive_after_sqlite_is_released) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 1.986s
+
+OK
