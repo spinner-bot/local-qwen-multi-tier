@@ -2,6 +2,7 @@
 const el = id => document.getElementById(id);
 const state = {token:"", session:null, sessions:[], query:"", before:null, after:null, lastMessage:0, epoch:0, busy:false, abort:null, timer:null, awaitingText:false, retry:null};
 let noticeTimer;
+let memoryBase = null;
 
 function notice(message) {
   clearTimeout(noticeTimer);
@@ -25,6 +26,7 @@ function logout() {
   el("history-nav").hidden = el("compose").hidden = el("remove").hidden = true;
   el("clear-search").hidden = el("no-matches").hidden = true;
   el("scope").replaceChildren(new Option("个人", ""));
+  resetMemoryEditor();
   el("token").focus();
 }
 async function request(path, method, data, signal, headers={}) {
@@ -35,12 +37,14 @@ async function request(path, method, data, signal, headers={}) {
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
     if (response.status === 401 && token === state.token) logout();
-    throw new Error(typeof error.detail === "string" ? error.detail : "请求失败 ("+response.status+")");
+    const failure = new Error(typeof error.detail === "string" ? error.detail : "请求失败 ("+response.status+")");
+    failure.status = response.status;
+    throw failure;
   }
   return response;
 }
-async function api(path, method="GET", data) {
-  const response = await request(path, method, data);
+async function api(path, method="GET", data, headers={}) {
+  const response = await request(path, method, data, undefined, headers);
   if (response.status !== 204) return response.json();
 }
 async function action(job) {
@@ -141,6 +145,13 @@ function message(row, parent=el("messages"), query="") {
   parent.append(item);
   return item;
 }
+function resetMemoryEditor() {
+  memoryBase = null;
+  el("memory-conflict").hidden = true;
+  el("memory-conflict").textContent = "";
+  el("memory-save").textContent = "保存记忆";
+}
+el("key").oninput = resetMemoryEditor;
 async function listMemories() {
   const project = el("scope").value;
   const rows = await api("/api/memories?project="+encodeURIComponent(project));
@@ -151,14 +162,23 @@ async function listMemories() {
     const value = document.createElement("p");
     value.textContent = row.value;
     item.append(name,value,button("编辑", () => {
+      resetMemoryEditor();
+      memoryBase = {project, key:row.key, revision:row.revision};
       el("key").value=row.key; el("value").value=row.value;
     }),button("删除", async () => {
       if (!confirm("删除记忆「"+row.key+"」？")) return;
-      await api("/api/memories?"+new URLSearchParams({project,key:row.key}),"DELETE");
+      try {
+        await api("/api/memories?"+new URLSearchParams({project,key:row.key}), "DELETE", undefined,
+                  {"X-Memory-Revision":row.revision});
+      } catch (error) {
+        if (error.status !== 412) throw error;
+        notice("记忆已在其他终端更改，列表已刷新。请核对后重新选择删除。");
+      }
       await listMemories();
     }));
     return item;
   }));
+  return rows;
 }
 function historyData(id, direction="", cursor=null) {
   const params = new URLSearchParams({limit:"40"});
@@ -277,6 +297,7 @@ async function openSession(id, match=null) {
   el("scope").replaceChildren(new Option("个人",""));
   if (detail.project) el("scope").add(new Option(detail.project,detail.project));
   el("key").value=el("value").value="";
+  resetMemoryEditor();
   el("compose").hidden=el("remove").hidden=false;
   if (window.matchMedia("(max-width:550px)").matches && el("title").getBoundingClientRect().top >= innerHeight) {
     el("title").scrollIntoView({block:"start"});
@@ -308,10 +329,26 @@ el("newer").onclick=() => action(() => historyPage(state.session.id,"after",stat
 el("latest").onclick=() => action(() => historyPage(state.session.id));
 el("more").onclick=() => action(() => list(true));
 el("scope").onchange=() => action(async () => {
+  resetMemoryEditor();
   el("key").value=el("value").value=""; await listMemories();
 });
 form("save",async () => {
-  await api("/api/memories","PUT",{key:el("key").value,value:el("value").value,project:el("scope").value});
+  const key = el("key").value.trim(), project = el("scope").value;
+  const revision = memoryBase && memoryBase.project === project && memoryBase.key === key ? memoryBase.revision : "absent";
+  try {
+    await api("/api/memories", "PUT", {key, value:el("value").value, project}, {"X-Memory-Revision":revision});
+  } catch (error) {
+    if (error.status !== 412) throw error;
+    const rows = await listMemories();
+    const current = rows.find(row => row.key === key);
+    memoryBase = {project, key, revision:current ? current.revision : "absent"};
+    el("memory-conflict").textContent = current ? "已保留草稿。服务器当前保存的内容为「"+current.value+"」。"
+                                              : "这条记忆已被删除。草稿已保留，可以重新创建。";
+    el("memory-conflict").hidden = false;
+    el("memory-save").textContent = current ? "核对后保存草稿" : "重新创建记忆";
+    return;
+  }
+  resetMemoryEditor();
   el("key").value=el("value").value=""; await listMemories();
 });
 function closeConversation(preserveDraft) {
@@ -328,6 +365,7 @@ el("remove").onclick=() => action(async () => {
   if (!confirm("删除此会话和全部消息？")) return;
   await api("/api/sessions/"+state.session.id,"DELETE");
   closeConversation(false);
+  resetMemoryEditor();
   el("scope").replaceChildren(new Option("个人",""));
   el("key").value=el("value").value="";
   await list(); await listMemories();
