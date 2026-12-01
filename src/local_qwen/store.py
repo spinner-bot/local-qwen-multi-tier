@@ -111,6 +111,7 @@ class ConversationStore:
             rows = db.execute(
                 """SELECT s.*,
                           (SELECT count(*) FROM messages WHERE session_id=s.id) AS message_count,
+                          hit.id AS match_id,
                           substr(hit.content, max(1, instr(lower(hit.content), lower(:q)) - 20),
                                  length(:q) + 60) AS match_excerpt
                    FROM sessions AS s
@@ -171,6 +172,41 @@ class ConversationStore:
                 WHERE session_id=? AND id>? ORDER BY id LIMIT ?""",
                 (session_id, after, limit)).fetchall()
         return [dict(row) for row in rows]
+
+    def history_page(self, session_id: str, limit: int, *, before=None, after=None, through=None):
+        """Read metadata, an indexed message window and its boundaries in one snapshot."""
+        bounds = [(operator, value) for operator, value in (("<", before), (">", after), ("<=", through))
+                  if value is not None]
+        if len(bounds) > 1:
+            raise ValueError("每次只能指定一个历史游标")
+        with self._connect() as db:
+            db.execute("BEGIN")
+            session = db.execute("SELECT * FROM sessions WHERE id=?", (session_id,)).fetchone()
+            if session is None:
+                return None
+            predicate = "session_id=?"
+            params = [session_id]
+            if bounds:
+                operator, cursor = bounds[0]
+                if not db.execute("SELECT 1 FROM messages WHERE session_id=? AND id=?",
+                                  (session_id, cursor)).fetchone():
+                    return None
+                predicate += f" AND id {operator} ?"
+                params.append(cursor)
+            order = "ASC" if after is not None else "DESC"
+            rows = db.execute(f"SELECT id,role,content,created_at FROM messages WHERE {predicate} "
+                              f"ORDER BY id {order} LIMIT ?", [*params, limit]).fetchall()
+            if after is None:
+                rows.reverse()
+            if rows:
+                older, newer = db.execute(
+                    """SELECT EXISTS(SELECT 1 FROM messages WHERE session_id=? AND id<?),
+                              EXISTS(SELECT 1 FROM messages WHERE session_id=? AND id>?)""",
+                    (session_id, rows[0]["id"], session_id, rows[-1]["id"])).fetchone()
+            else:
+                older, newer = after is not None, before is not None
+        return {**dict(session), "messages": [dict(row) for row in rows],
+                "has_older": bool(older), "has_newer": bool(newer)}
 
     def delete_session(self, session_id: str) -> bool:
         with self._connect() as db:
