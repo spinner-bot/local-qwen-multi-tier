@@ -426,7 +426,7 @@ function resetFork() {
   el("fork-error").hidden = true;
 }
 async function showForkDialog() {
-  const source = state.session.id;
+  const source = state.session.id, epoch = state.epoch;
   const trigger = el("open-fork");
   trigger.textContent = "正在读取模型…";
   let models;
@@ -435,6 +435,7 @@ async function showForkDialog() {
   } finally {
     trigger.textContent = "分支续聊";
   }
+  if (!ownsView(source, epoch)) return;
   if (!models.length) { notice("当前账号尚未分配可用于续聊的模型。"); return; }
   const select = el("fork-model");
   select.replaceChildren(...models.map(row => new Option(row.id.toUpperCase()+" · "+row.checkpoint, row.id)));
@@ -451,13 +452,15 @@ el("open-fork").onclick = async () => {
 el("fork-cancel").onclick = () => el("fork-dialog").close();
 el("fork-dialog").oncancel = event => { if (state.busy) event.preventDefault(); };
 form("fork", async () => {
-  const source = state.session.id, model = el("fork-model").value;
+  const source = state.session.id, epoch = state.epoch, model = el("fork-model").value;
   if (!forkAttempt || forkAttempt.source !== source || forkAttempt.model !== model) {
     forkAttempt = {source, model, key:crypto.randomUUID()};
   }
   try {
     const branch = await api("/api/sessions/"+source+"/fork", "POST", {model}, {"Idempotency-Key":forkAttempt.key});
+    if (!ownsView(source, epoch)) return;
     await list(false, "");
+    if (!ownsView(source, epoch)) return;
     await openSession(branch.id, null, true);
     setTimeout(() => { if (state.session?.id === branch.id) el("prompt").focus(); }, 0);
   } catch (error) {
