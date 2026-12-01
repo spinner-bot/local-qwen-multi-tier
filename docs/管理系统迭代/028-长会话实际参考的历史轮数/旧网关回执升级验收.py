@@ -48,7 +48,7 @@ def upgrade():
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         old = root / "r027"
-        subprocess.run(["git","clone","--quiet","--local",REPO_ROOT,old],check=True)
+        subprocess.run(["git","clone","--quiet","--no-hardlinks",REPO_ROOT,old],check=True)
         subprocess.run(["git","-C",old,"checkout","--quiet","--detach","ec32c4e6c52ebe8b2f361f2e0acea169a66541be"],check=True)
         state = root/"state"
         output = subprocess.check_output([sys.executable,Path(__file__).resolve(),"seed",state],
