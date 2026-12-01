@@ -29,7 +29,7 @@ class CompletionRequestID:
         await self.app(scope, receive, identified)
 
 
-IMPORT_PATH = "/api/sessions/import"
+IMPORT_PATHS = {"/api/sessions/import", "/api/memories/import"}
 
 
 class RequestLimits:
@@ -42,7 +42,9 @@ class RequestLimits:
             await self.app(scope, receive, send)
             return
         path = scope.get("path", "").rstrip("/")
-        if scope["method"] == "POST" and path in (IMPORT_PATH, scope.get("root_path", "").rstrip("/") + IMPORT_PATH):
+        prefix = scope.get("root_path", "").rstrip("/")
+        if scope["method"] == "POST" and (path in IMPORT_PATHS or (prefix and path.startswith(prefix + "/")
+                                                                   and path[len(prefix):] in IMPORT_PATHS)):
             # The import route authenticates before reading and bounds its own streamed upload.
             await self.app(scope, receive, send)
             return
