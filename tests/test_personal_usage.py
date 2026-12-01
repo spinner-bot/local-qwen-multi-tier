@@ -164,8 +164,15 @@ class UsageTests(unittest.TestCase):
         for days in (0,366,"abc"):
             self.assertEqual(self.api.get("/api/usage",headers=self.a,params={"days":days}).status_code,422)
 
-    def test_bounded_sse_observation_recovers_at_event_boundary(self):
-        decoder=EventData(max_event_bytes=80)
-        wire=b"\xef\xbb\xbfdata: a\r\n\r\n"+b"data: "+b"x"*150+b"\n\n"+b"data: b\rdata: c\r\r"
-        actual=[row for c in wire for row in decoder.feed(bytes([c]))]
+    def test_split_crlf_bom_multiline_and_large_terminal_event(self):
+        decoder=EventData()
+        wire=b"\xef\xbb\xbfdata: a\r\n\r\ndata: b\rdata: c\r\r"
+        actual=[row for byte in wire for row in decoder.feed(bytes([byte]))]
         self.assertEqual(actual,[b"a",b"b\nc"])
+        last={"choices":[{"delta":{"content":"x"*(1024*1024+1)},"finish_reason":"length"}],"usage":MEASURED}
+        data=b"data: "+json.dumps(last).encode()+b"\n\n"+DONE
+        self.wire=[data[i:i+65536] for i in range(0,len(data),65536)]
+        result=self.api.post("/v1/chat/completions",headers=self.a,
+                             json={"model":"l1","stream":True,"messages":[{"role":"user","content":"long"}]})
+        self.assertEqual(result.content,data)
+        self.assertEqual(self.report()["totals"],{"requests":1,"reported_requests":1,**MEASURED})
