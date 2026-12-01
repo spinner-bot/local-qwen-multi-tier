@@ -132,7 +132,17 @@ def main():
             emit(rows if args.json else [[r["id"]] for r in rows],args.json)
         elif args.cmd == "status":
             status = api.call("/api/status")
-            emit(status if args.json else [[k,v] for k,v in status.items()],args.json)
+            if args.json:
+                emit(status, True)
+            else:
+                requests = status.pop("requests", [])
+                emit(list(status.items()), False)
+                for row in requests:
+                    stage = {"loading": "正在加载", "running": "运行中"}.get(row["state"])
+                    if row["state"] == "queued":
+                        stage = f"排队第 {row['queue_position']} 位"
+                    location = row["session_id"] or "无状态推理"
+                    print(f"{row['id']}  {row['model']}  {location}  {stage}  已用 {row['elapsed_seconds']} 秒")
         elif args.cmd == "sessions":
             params = {"limit": 100, "offset": args.offset}
             if args.search.strip():

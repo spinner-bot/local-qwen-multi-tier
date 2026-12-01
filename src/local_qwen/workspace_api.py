@@ -105,7 +105,7 @@ def workspace_router(accounts, identity, open_completion, tiers):
             completion = Completion(model=session["tier"], messages=messages, max_tokens=body.max_tokens,
                                     stream=streaming)
             upstream, omitted = await resources.enter_async_context(
-                open_completion(completion, user, managed_history=True))
+                open_completion(completion, user, session_id=sid))
 
             def save(answer):
                 store.append_turn(sid, body.content, answer, request_key=request_key,

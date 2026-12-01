@@ -70,8 +70,9 @@ def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_
         return {"status": "ok"}
 
     @app.get("/api/status")
-    async def status(user=Depends(identity)):
-        return {"user": user.name, "user_limit": user.concurrency, **scheduler.status()}
+    async def status(response: Response, user=Depends(identity)):
+        response.headers["Cache-Control"] = "private, no-store"
+        return {"user": user.name, "user_limit": user.concurrency, **scheduler.status(user.id)}
 
     @app.get("/v1/models")
     async def models(user=Depends(identity)):
@@ -79,14 +80,15 @@ def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_
                 "owned_by": "local", "created": 0} for t in tiers.values() if user.permits(t.name)]}
 
     @asynccontextmanager
-    async def open_completion(body, user, *, managed_history=False):
+    async def open_completion(body, user, *, session_id=None, request_id=None):
         tier = tiers.get(body.model)
         if not tier:
             raise HTTPException(404, "未知模型")
         if not user.permits(tier.name):
             raise HTTPException(403, "账号无权使用该模型")
         async with AsyncExitStack() as stack:
-            engine = await stack.enter_async_context(scheduler.lease(user.id, tier, limit=user.concurrency))
+            engine = await stack.enter_async_context(scheduler.lease(
+                user.id, tier, limit=user.concurrency, session_id=session_id, request_id=request_id))
             payload = body.model_dump(exclude_none=True)
             omitted = 0
             while True:
@@ -102,7 +104,7 @@ def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_
                     await upstream.aclose()
                 if not context_error:
                     raise HTTPException(upstream.status_code, "模型拒绝请求，请检查参数或模型状态")
-                drop = discard_old_pairs(payload["messages"]) if managed_history else 0
+                drop = discard_old_pairs(payload["messages"]) if session_id is not None else 0
                 if not drop:
                     raise HTTPException(400, "输入超出模型窗口，请缩短问题、记忆或输出长度")
                 omitted += drop
@@ -110,14 +112,15 @@ def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_
 
     @app.post("/v1/chat/completions")
     async def complete(body: Completion, user=Depends(identity)):
+        request_id = uuid.uuid4().hex
         async with AsyncExitStack() as resources:
-            upstream, _ = await resources.enter_async_context(open_completion(body, user))
+            upstream, _ = await resources.enter_async_context(open_completion(body, user, request_id=request_id))
             if body.stream:
                 response = OwnedStream(upstream.aiter_bytes(), resources.pop_all(),
                                        media_type="text/event-stream")
             else:
                 response = Response(await upstream.aread(), media_type="application/json")
-            response.headers["X-Request-ID"] = uuid.uuid4().hex
+            response.headers["X-Request-ID"] = request_id
             return response
 
     app.include_router(workspace_router(accounts, identity, open_completion, tiers))

@@ -1,12 +1,22 @@
 import asyncio
+import time
+import uuid
 from collections import Counter
 from contextlib import asynccontextmanager
-
-from .backend import Unavailable
+from dataclasses import dataclass
 
 
 class Capacity(RuntimeError):
     pass
+
+
+@dataclass
+class InferenceRequest:
+    user: str
+    model: str
+    session_id: str | None
+    started: float
+    state: str = "queued"
 
 
 class Scheduler:
@@ -16,54 +26,69 @@ class Scheduler:
         self.idle = idle
         self.per_user = per_user
         self.total = total
-        self.counts = Counter()
-        self.active = 0
+        self.requests = {}
         self.tier = None
-        self.loading = None
         self.admission = asyncio.Lock()
         self.drained = asyncio.Event()
         self.drained.set()
         self.last_use = 0.0
 
-    def status(self):
-        return {"model": self.tier, "loading": self.loading, "active": self.active,
-                "waiting": sum(self.counts.values()) - self.active,
-                "idle_seconds": self.idle}
+    @property
+    def counts(self):
+        return Counter(request.user for request in self.requests.values())
+
+    @property
+    def active(self):
+        return sum(request.state == "running" for request in self.requests.values())
+
+    def status(self, user=None):
+        own = []
+        position = 0
+        loading = None
+        now = time.monotonic()
+        for request_id, request in self.requests.items():
+            if request.state == "queued":
+                position += 1
+            elif request.state == "loading":
+                loading = request.model
+            if request.user == user:
+                own.append({"id": request_id, "model": request.model, "session_id": request.session_id,
+                            "state": request.state, "elapsed_seconds": int(now - request.started),
+                            "queue_position": position if request.state == "queued" else None})
+        active = self.active
+        return {"model": self.tier, "loading": loading, "active": active,
+                "waiting": len(self.requests) - active, "idle_seconds": self.idle, "requests": own}
 
     @asynccontextmanager
-    async def lease(self, user, tier, *, limit=None):
+    async def lease(self, user, tier, *, limit=None, request_id=None, session_id=None):
         user_limit = self.per_user if limit is None else limit
-        if self.counts[user] >= user_limit or sum(self.counts.values()) >= self.total:
+        if self.counts[user] >= user_limit or len(self.requests) >= self.total:
             raise Capacity("请求已达并发上限，请稍后重试")
-        self.counts[user] += 1
+        request_id = request_id or uuid.uuid4().hex
+        request = InferenceRequest(user, tier.name, session_id, time.monotonic())
+        self.requests[request_id] = request
         try:
             async with self.admission:
                 if self.tier != tier.name or not self.backend.alive:
                     await self.drained.wait()
+                    request.state = "loading"
                     await self.backend.stop()
                     self.tier = None
-                    self.loading = tier.name
                     try:
                         await self.backend.start(tier)
                         self.tier = tier.name
                     except BaseException:
                         await self.backend.stop()
                         raise
-                    finally:
-                        self.loading = None
-                self.active += 1
+                request.state = "running"
                 self.drained.clear()
-            try:
-                yield self.backend
-            finally:
-                self.active -= 1
+            yield self.backend
+        finally:
+            del self.requests[request_id]
+            if request.state == "running":
                 self.last_use = asyncio.get_running_loop().time()
                 if not self.active:
                     self.drained.set()
-        finally:
-            self.counts[user] -= 1
-            if not self.counts[user]:
-                del self.counts[user]
 
     async def reap(self):
         while True:
