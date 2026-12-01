@@ -154,6 +154,13 @@ class UsageTests(unittest.TestCase):
             result=usage_report(db,date(2024,3,1),2)
         self.assertEqual((result["from_date"],result["through_date"],result["totals"]["requests"]),
                          ("2024-02-29","2024-03-01",2))
+        for end in ("2024-03-01","0001-01-01"):
+            response=self.api.get("/api/usage",headers=self.a,params={"days":2,"through":end})
+            self.assertEqual(response.status_code,200,response.text)
+            self.assertEqual(response.json()["through_date"],end)
+            self.assertEqual(response.json()["totals"]["requests"],2 if end=="2024-03-01" else 0)
+        invalid=self.api.get("/api/usage",headers=self.a,params={"through":"2023-02-29"})
+        self.assertEqual(invalid.status_code,422)
         for days in (0,366,"abc"):
             self.assertEqual(self.api.get("/api/usage",headers=self.a,params={"days":days}).status_code,422)
 
