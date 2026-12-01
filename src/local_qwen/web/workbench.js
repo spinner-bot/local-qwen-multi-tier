@@ -140,6 +140,7 @@ function message(row, parent=el("messages"), query="") {
   item.className = "message"+(row.role === "user" ? " mine" : "");
   const label = document.createElement("b");
   label.textContent = row.role === "user" ? "你" : "Qwen";
+  if (row.origin_tier) label.textContent += " · "+row.origin_tier.toUpperCase();
   item.append(label);
   const fold = text => text.replace(/[A-Z]/g, ch => ch.toLowerCase());
   const start = query ? fold(row.content).indexOf(fold(query)) : -1;
