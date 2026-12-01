@@ -1,6 +1,6 @@
 "use strict";
 const el = id => document.getElementById(id);
-const state = {token:"", session:null, sessions:[], query:"", before:null, after:null, busy:false, abort:null, timer:null, awaitingText:false, retry:null};
+const state = {token:"", session:null, sessions:[], query:"", before:null, after:null, lastMessage:0, epoch:0, busy:false, abort:null, timer:null, awaitingText:false, retry:null};
 let noticeTimer;
 
 function notice(message) {
@@ -10,10 +10,11 @@ function notice(message) {
   noticeTimer = setTimeout(() => el("notice").hidden = true, 8000);
 }
 function logout() {
+  state.epoch++;
   clearTimeout(state.timer);
   state.timer = null;
   if (state.abort) state.abort.abort();
-  Object.assign(state, {token:"", session:null, sessions:[], query:"", before:null, after:null, retry:null});
+  Object.assign(state, {token:"", session:null, sessions:[], query:"", before:null, after:null, lastMessage:0, retry:null});
   el("workspace").hidden = el("logout").hidden = true;
   el("login").hidden = false;
   el("runtime").textContent = "";
@@ -45,6 +46,7 @@ async function api(path, method="GET", data) {
 async function action(job) {
   if (state.busy) return;
   state.busy = true;
+  state.epoch++;
   const controls = document.querySelectorAll("button:not(#cancel), select, input, textarea");
   controls.forEach(item => item.disabled = true);
   try { await job(); }
@@ -152,10 +154,17 @@ async function listMemories() {
     return item;
   }));
 }
-async function historyPage(id, direction="", cursor=null) {
+function historyData(id, direction="", cursor=null) {
   const params = new URLSearchParams({limit:"40"});
   if (direction) params.set(direction, cursor);
-  const page = await api("/api/sessions/"+id+"/history?"+params);
+  return api("/api/sessions/"+id+"/history?"+params);
+}
+function historyButtons() {
+  el("older").hidden = !state.before;
+  el("newer").hidden = el("latest").hidden = !state.after;
+  el("history-nav").hidden = !state.before && !state.after;
+}
+function showHistory(page, direction="", cursor=null) {
   const rows = page.messages;
   const history = el("messages");
   const first = history.firstElementChild;
@@ -169,10 +178,12 @@ async function historyPage(id, direction="", cursor=null) {
   else if (direction === "after") history.append(fragment);
   else history.replaceChildren(fragment);
   if (direction !== "after") state.before = rows.length && page.has_older ? rows[0].id : null;
-  if (direction !== "before") state.after = rows.length && page.has_newer ? rows[rows.length-1].id : null;
-  el("older").hidden = !state.before;
-  el("newer").hidden = el("latest").hidden = !state.after;
-  el("history-nav").hidden = !state.before && !state.after;
+  if (direction !== "before") {
+    if (rows.length) state.lastMessage = rows[rows.length-1].id;
+    else if (direction !== "after") state.lastMessage = 0;
+    state.after = page.has_newer && rows.length ? state.lastMessage : null;
+  }
+  historyButtons();
   if (direction === "before" && first) history.scrollTop += first.getBoundingClientRect().top-top;
   else if (direction === "after" || direction === "through") {
     const target = direction === "after" ? firstAdded : history.querySelector("mark");
@@ -181,6 +192,10 @@ async function historyPage(id, direction="", cursor=null) {
       history.scrollTop += target.getBoundingClientRect().top-history.getBoundingClientRect().top-offset;
     }
   } else history.scrollTop = history.scrollHeight;
+}
+async function historyPage(id, direction="", cursor=null) {
+  const page = await historyData(id, direction, cursor);
+  showHistory(page, direction, cursor);
   return page;
 }
 async function openSession(id, match=null) {
