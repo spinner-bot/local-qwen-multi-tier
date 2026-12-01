@@ -1,0 +1,2 @@
+个人会话可导出 schema_version=1 的 JSON，样例含 2 条完整消息。
+当前网关 OpenAPI 中没有会话导入操作；向 /api/sessions/import 提交自己的导出返回 405 ，工作区仍只有原会话。
