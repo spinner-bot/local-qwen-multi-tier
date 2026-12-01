@@ -133,6 +133,37 @@ class PrepareModelTests(unittest.TestCase):
         self.assertTrue((directory/"tokenizer.json").is_file())
         self.assertTrue(marker.is_file())
 
+    def test_gateway_readiness_tracks_preparation_without_restarting_or_loading(self):
+        from dataclasses import replace
+        from unittest.mock import AsyncMock, patch
+        from fastapi.testclient import TestClient
+        from local_qwen.accounts import Accounts
+        from local_qwen.config import get_tier
+        from local_qwen.gateway import create_app
+        from test_scheduler import FakeBackend
+
+        tier = replace(get_tier("l1"), local_path=self.root/"l1")
+        accounts = Accounts(self.root/"users")
+        auth = {"Authorization":"Bearer "+accounts.issue("查询")}
+        engine = FakeBackend()
+        with patch("local_qwen.gateway.load_tiers",return_value={"l1":tier}):
+            app = create_app(accounts,engine)
+        with patch("local_qwen.model_catalogue.inspect_groups",new=AsyncMock(return_value=[])), TestClient(app) as client:
+            def readiness():
+                response = client.get("/api/models",headers=auth)
+                self.assertEqual(response.status_code,200)
+                row, = response.json()["data"]
+                self.assertEqual(row["runtime"],"standby")
+                return row["weights"]
+            self.assertEqual(readiness(),"incomplete")
+            self.command("l1")
+            self.assertEqual(readiness(),"ready")
+            (tier.local_path/"tokenizer.json").unlink()
+            self.assertEqual(readiness(),"incomplete")
+            self.command("l1")
+            self.assertEqual(readiness(),"ready")
+        self.assertEqual(engine.starts,[])
+
     def test_deep_repairs_corrupt_index_then_shard_once_at_recorded_revision(self):
         self.command("l1")
         directory = self.root/"l1"
