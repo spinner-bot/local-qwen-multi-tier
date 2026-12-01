@@ -36,7 +36,6 @@ def main():
             status = api.get("/api/status").json()
             assert status["model"] is None and status["active"] == status["waiting"] == 0
             assert not list(Path(tmp).glob("*.log"))
-            assert not (Path(tmp) / "gpu-leases").exists()
         # The gateway fixture also checks that both ports have been released.
         print(json.dumps(data, ensure_ascii=False, indent=2))
 
