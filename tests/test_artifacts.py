@@ -35,6 +35,17 @@ class ModelArtifactTests(unittest.TestCase):
         errors = verify_model_dir(self.model_dir)
         self.assertTrue(any("权重分片缺失" in item for item in errors))
 
+    def test_malformed_shard_map_returns_a_diagnostic(self):
+        index = self.model_dir / "model.safetensors.index.json"
+        for mapping in (None, [], {"x": 2}, {"x": ""}, {"x": "../other/file"}, {"x": "/tmp/x"}):
+            with self.subTest(mapping=mapping):
+                index.write_text(json.dumps({"weight_map": mapping}))
+                self.assertIn("索引文件无效", verify_model_dir(self.model_dir)[0])
+        (self.model_dir / "subdir").mkdir()
+        (self.model_dir / "subdir" / "w.safetensors").write_bytes(b"test")
+        index.write_text(json.dumps({"weight_map": {"x": "subdir/w.safetensors"}}))
+        self.assertEqual(verify_model_dir(self.model_dir), [])
+
     def test_missing_tokenizer_config_fails(self):
         (self.model_dir / "tokenizer_config.json").unlink()
         errors = verify_model_dir(self.model_dir)
