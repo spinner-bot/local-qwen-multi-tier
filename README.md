@@ -19,6 +19,19 @@ scripts/qwen-manager serve
 
 网关每次保留一个活动模型，处理中的请求结束后才切换层级。每个身份最多 4 个在途请求，全局最多 32 个。超额返回 HTTP 429，GPU 不足返回 503。可用 `--idle-seconds` 调整回收时间，`--port` 和 `--backend-port` 调整管理及后台端口。管理员可用 `LLM_GPU_POOL` 缩小空闲卡候选范围。
 
+远端命令行只需 Python 3，可以将 `scripts/qwen-remote` 单独复制到其他电脑。建立同一 SSH 隧道后执行以下命令；每次从终端隐藏输入令牌，也可以指定 `--token-file` 或设置 `QWEN_MANAGER_TOKEN`。
+
+```bash
+scripts/qwen-remote models
+scripts/qwen-remote chat --model l2 --project 研发
+scripts/qwen-remote sessions
+scripts/qwen-remote chat --session <会话ID> --prompt '继续刚才的话题'
+scripts/qwen-remote history <会话ID>
+scripts/qwen-remote remember --project 研发 术语 '本项目对该术语的说明'
+```
+
+可用 `--json` 输出机器可读结果。发送失败时，客户端输出会话 ID 和请求键；对同一会话和问题使用相同的 `--request-key` 可以取回已保存的回答。网页和远程命令行共用同一份会话记录。
+
 开发过程、验收记录与复验脚本保存在 [管理系统迭代](docs/管理系统迭代)。
 
 ## 分级
