@@ -1,7 +1,30 @@
 """Bound request bodies and end model work when an HTTP client leaves."""
 import asyncio
+import uuid
+
+from starlette.datastructures import MutableHeaders
 
 from starlette.responses import JSONResponse
+
+
+class CompletionRequestID:
+    """Use one server-generated ID from HTTP admission through scheduler and response."""
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["path"] != "/v1/chat/completions" or scope["method"] != "POST":
+            await self.app(scope, receive, send)
+            return
+        request_id = uuid.uuid4().hex
+        scope.setdefault("state", {})["completion_request_id"] = request_id
+
+        async def identified(message):
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message)["X-Request-ID"] = request_id
+            await send(message)
+
+        await self.app(scope, receive, identified)
 
 
 class RequestLimits:
