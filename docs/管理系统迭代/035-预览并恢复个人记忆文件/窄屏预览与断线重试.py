@@ -37,7 +37,7 @@ def verify(tab, accounts, token, url):
         tab.js("el('memory-import-menu').open=true; el('prompt').value='保留输入草稿'; el('value').value='未保存的编辑'")
         choose()
         click("memory-preview")
-        tab.wait("!el('memory-apply').hidden && el('memory-review').textContent.includes('冲突 · 观测 · 测站')")
+        tab.wait("!el('memory-apply').hidden && el('memory-review').textContent.includes('冲突 · 项目 '+JSON.stringify('观测')+' · '+JSON.stringify('测站'))")
         assert tab.js("memoryImport.revision") == before["revision"]
         tab.js("el('memory-import-menu').scrollIntoView({block:'center'}); el('memory-apply').focus()")
         tab.wait("innerWidth===390 && document.documentElement.scrollWidth<=390 && document.activeElement.id==='memory-apply'")
