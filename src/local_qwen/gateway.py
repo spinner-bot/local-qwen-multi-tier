@@ -1,6 +1,7 @@
 """Authenticated inference API backed by the local tier scheduler."""
 import asyncio
 import fcntl
+import sqlite3
 from pathlib import Path
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 
@@ -19,7 +20,7 @@ from .http_limits import CompletionRequestID, RequestLimits
 from .turn_stream import OwnedStream
 from .workspace_api import workspace_router
 from .scheduler import Capacity, Scheduler
-from .store import session_head
+from .store import database_busy, session_head
 
 
 def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_port=8129):
@@ -55,6 +56,13 @@ def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_
         if not account:
             raise HTTPException(401, "访问令牌无效", headers={"WWW-Authenticate": "Bearer"})
         return account
+
+    @app.exception_handler(sqlite3.OperationalError)
+    async def database_error(request, exc):
+        if database_busy(exc):
+            return JSONResponse({"detail": "数据库正忙，请稍后重试", "code": "database_busy"}, 503,
+                                headers={"Retry-After": "1"})
+        raise exc
 
     @app.exception_handler(Capacity)
     async def capacity(request, exc):
