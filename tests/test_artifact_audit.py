@@ -47,8 +47,10 @@ class OfflineAuditTests(unittest.TestCase):
 
     def test_mixed_algorithms_nested_deduplicated_shards_and_multi_chunk_reads(self):
         self.install("chat_template.jinja", "你好".encode(), git=True)
+        progress = []
         with patch.object(audit, "CHUNK", 3):
-            result = self.report()
+            result = audit.audit_model_dir(self.root, on_shard=lambda *event: progress.append(event))
+        self.assertEqual(progress, [(1, 1, self.shard)])
         self.assertTrue(result["verified"], result)
         self.assertEqual(result["indexed_shards"], 1)
         self.assertEqual(len(result["files"]), 6)
@@ -136,10 +138,11 @@ class OfflineAuditTests(unittest.TestCase):
                  "status": "optional"}]
         for flags, exit_code, tiers in (([], 0, ["l1"]), (["L3Q"], 1, ["l3q"]),
                                       (["--all"], 1, ["l1", "l3q"])):
-            output = io.StringIO()
+            output, diagnostics = io.StringIO(), io.StringIO()
             with patch.object(artifacts, "_registry", return_value=rows), \
-                    contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
-                self.assertEqual(artifacts.main(["--deep", "--json", *flags]), exit_code)
+                    contextlib.redirect_stdout(output), contextlib.redirect_stderr(diagnostics):
+                self.assertEqual(artifacts.main(["--deep", "--json", "--progress", *flags]), exit_code)
+            self.assertEqual("l1 [1/1] " + self.shard in diagnostics.getvalue(), "l1" in tiers)
             doc = json.loads(output.getvalue())
             self.assertEqual(doc["schema_version"], 1)
             self.assertEqual([m["tier"] for m in doc["models"]], tiers)
