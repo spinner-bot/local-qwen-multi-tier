@@ -239,7 +239,8 @@ async function list(append=false, query=state.query) {
 function markAnswerDetails(label, row) {
   if (row.finish_reason === "length") label.textContent += " · 达到输出上限，可发消息继续";
   const context = row.history_context;
-  if (context && context.included_turns < context.total_turns) {
+  if (context && Number.isSafeInteger(context.included_turns) && Number.isSafeInteger(context.total_turns)
+      && context.included_turns >= 0 && context.included_turns < context.total_turns) {
     label.textContent += " · 带入历史 "+context.included_turns+"/"+context.total_turns+" 轮";
   }
 }
