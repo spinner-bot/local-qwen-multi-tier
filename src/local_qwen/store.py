@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import sqlite3
+import stat
 import uuid
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
+
+from .workspace_schema import ensure_workspace_schema
 
 
 def _now() -> str:
@@ -82,60 +86,14 @@ class ConversationStore:
     def __init__(self, path: Path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(self.path, os.O_RDONLY | os.O_CREAT, 0o600)
+        try:
+            if stat.S_IMODE(os.fstat(fd).st_mode) != 0o600:
+                os.fchmod(fd, 0o600)
+        finally:
+            os.close(fd)
         with self._connect() as db:
-            db.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS sessions (
-                    id TEXT PRIMARY KEY,
-                    tier TEXT NOT NULL,
-                    title TEXT NOT NULL DEFAULT '',
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS messages (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-                    role TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
-                    content TEXT NOT NULL,
-                    created_at TEXT NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS messages_by_session
-                    ON messages(session_id, id);
-                CREATE TABLE IF NOT EXISTS memories (
-                    key TEXT PRIMARY KEY,
-                    value TEXT NOT NULL,
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS turn_receipts (
-                    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-                    request_key TEXT NOT NULL, fingerprint TEXT NOT NULL,
-                    answer_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
-                    PRIMARY KEY (session_id, request_key)
-                );
-                CREATE TABLE IF NOT EXISTS fork_receipts (
-                    source_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-                    request_key TEXT NOT NULL, tier TEXT NOT NULL,
-                    branch_id TEXT UNIQUE REFERENCES sessions(id) ON DELETE SET NULL,
-                    PRIMARY KEY (source_id, request_key)
-                );
-                CREATE TABLE IF NOT EXISTS project_memories (
-                    project TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
-                    PRIMARY KEY (project, key)
-                );
-                """
-            )
-            db.execute("BEGIN IMMEDIATE")
-            columns = {row["name"] for row in db.execute("PRAGMA table_info(sessions)")}
-            message_columns = {row["name"] for row in db.execute("PRAGMA table_info(messages)")}
-            if "origin_tier" not in message_columns:
-                db.execute("ALTER TABLE messages ADD COLUMN origin_tier TEXT")
-            receipt_columns = {row["name"] for row in db.execute("PRAGMA table_info(turn_receipts)")}
-            if "omitted_turns" not in receipt_columns:
-                db.execute("ALTER TABLE turn_receipts ADD COLUMN omitted_turns INTEGER NOT NULL DEFAULT 0")
-            if "project" not in columns:
-                db.execute("ALTER TABLE sessions ADD COLUMN project TEXT NOT NULL DEFAULT ''")
-        self.path.chmod(0o600)
+            ensure_workspace_schema(db)
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
