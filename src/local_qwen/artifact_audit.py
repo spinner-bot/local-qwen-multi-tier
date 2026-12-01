@@ -85,7 +85,7 @@ def _inspect(root, cache, name, revision, stamps):
     return result, payload
 
 
-def audit_model_dir(root: Path) -> dict:
+def audit_model_dir(root: Path, *, on_shard=None) -> dict:
     root = Path(root)
     start = time.monotonic()
     started_at = datetime.now(timezone.utc).isoformat()
@@ -124,11 +124,15 @@ def audit_model_dir(root: Path) -> dict:
     optional = [name for name in OPTIONAL if (root / name).exists()
                 or (cache / (name + ".metadata")).exists()]
     shard_names = set(shards)
+    checked_shards = 0
     for name in dict.fromkeys([*REQUIRED, *optional, *shards]):
         if name != INDEX:
             item, _ = check(name, index.get("revision"))
             if name in shard_names and item["status"] == "verified" and not item["bytes_read"]:
                 item.update(status="invalid", detail="索引引用的分片为空")
+            if name in shard_names and on_shard is not None:
+                checked_shards += 1
+                on_shard(checked_shards, len(shards), name)
 
     # Check earlier shards and baselines again after reading the final shard.
     for item, stamps in tracked:
