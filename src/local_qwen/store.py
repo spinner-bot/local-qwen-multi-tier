@@ -485,6 +485,22 @@ class ConversationStore:
             projects = db.execute("SELECT project, key, value FROM project_memories ORDER BY project, key")
             yield map(dict, chain(personal, projects))
 
+    def memory_scopes(self, query: str, after: str | None, limit: int) -> dict:
+        """Page through nonempty memory scopes without reading memory values or conversation rows."""
+        scopes = []
+        with self._connect() as db:
+            db.execute("BEGIN")
+            if after is None and query in "个人":
+                count = db.execute("SELECT count(*) FROM memories").fetchone()[0]
+                if count:
+                    scopes.append({"project": "", "memory_count": count})
+            rows = db.execute("""SELECT project, count(*) AS memory_count FROM project_memories
+                                 WHERE project > ? AND instr(project, ?) > 0
+                                 GROUP BY project ORDER BY project LIMIT ?""",
+                              (after or "", query, limit + 1 - len(scopes)))
+            scopes.extend(dict(row) for row in rows)
+        return {"scopes": scopes[:limit], "next_after": scopes[limit-1]["project"] if len(scopes) > limit else None}
+
     def memories(self, project: str = "") -> list[dict[str, str]]:
         with self._connect() as db:
             if project:
