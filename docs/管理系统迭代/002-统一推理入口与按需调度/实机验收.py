@@ -67,23 +67,26 @@ HTTPServer(("127.0.0.1",port),Handler).serve_forever()
 '''
 
 
+def cpu_environment(root):
+    (root / "python").symlink_to(sys.executable)
+    adapter = root / "vllm"
+    adapter.write_text(CPU_ADAPTER.replace("/usr/bin/env python3", sys.executable))
+    adapter.chmod(0o700)
+    # Simulate an available device for selector logic. The adapter uses CPU only.
+    smi = root / "nvidia-smi"
+    smi.write_text("#!/bin/sh\ncase \"$*\" in *--query-gpu=memory.used*) echo 0;; esac\n")
+    smi.chmod(0o700)
+    return {"VLLM_BIN": str(adapter), "PATH": str(root) + ":" + os.environ["PATH"],
+            "LLM_GPU_POOL": "0", "QWEN_GPU_LEASE_DIR": str(root / "leases"), "CUDA_VISIBLE_DEVICES": ""}
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        (root / "python").symlink_to(sys.executable)
-        adapter = root / "vllm"
-        adapter.write_text(CPU_ADAPTER.replace("/usr/bin/env python3", sys.executable))
-        adapter.chmod(0o700)
-        # Simulate an available device for selector logic. The adapter uses CPU only.
-        smi = root / "nvidia-smi"
-        smi.write_text("#!/bin/sh\ncase \"$*\" in *--query-gpu=memory.used*) echo 0;; esac\n")
-        smi.chmod(0o700)
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
-        with patch.dict(os.environ, {"VLLM_BIN":str(adapter), "PATH":str(root)+":"+os.environ["PATH"],
-                                     "LLM_GPU_POOL":"0", "QWEN_GPU_LEASE_DIR":str(root / "leases"),
-                                     "CUDA_VISIBLE_DEVICES":""}):
+        with patch.dict(os.environ, cpu_environment(root)):
             accounts = Accounts(root / "state")
             auth = {"Authorization":"Bearer " + accounts.issue("验收")}
             try:
