@@ -52,7 +52,7 @@ def main():
                 item, = [f for f in model["files"] if f["name"] == shard]
                 if item["status"] != expected_status or model["verified"] != (code == 0):
                     raise RuntimeError((item, model["verified"]))
-            print("verify-models", " ".join(flags), "exit", code, expected_status or "")
+            print("verify-models", *flags, "exit", code, *([expected_status] if expected_status else []))
 
         deep = ["--deep", "--all", "--json"]
         run(deep, 0, "verified")
