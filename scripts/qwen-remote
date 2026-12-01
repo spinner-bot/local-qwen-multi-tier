@@ -22,10 +22,11 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 class GatewayError(ValueError):
-    def __init__(self, status, code, detail):
+    def __init__(self, status, code, detail, request_id=None):
         super().__init__(f"HTTP {status}  {detail}")
         self.status = status
         self.code = code
+        self.request_id = request_id
 
 
 class Client:
@@ -59,7 +60,8 @@ class Client:
                     error = {}
                 if not isinstance(error, dict):
                     error = {}
-                raise GatewayError(exc.code, error.get("code"), error.get("detail") or exc.reason) from None
+                raise GatewayError(exc.code, error.get("code"), error.get("detail") or exc.reason,
+                                   exc.headers.get("X-Request-ID")) from None
 
     def call(self, path, method="GET", body=None, request_key=None, *, memory_revision=None):
         with self.open(path, method, body, request_key, memory_revision=memory_revision) as res:
@@ -153,7 +155,7 @@ def check_case(api, model, stream):
                 raise ValueError(f"期望严格回答 {expected!r}")
             record["status"] = "passed"
     except GatewayError as exc:
-        record.update(http_status=exc.status, code=exc.code, detail=str(exc))
+        record.update(http_status=exc.status, code=exc.code, detail=str(exc), request_id=exc.request_id)
         if (exc.status, exc.code) in ((503, "insufficient_gpus"), (429, "queue_full")):
             record["status"] = "deferred"
     except (ValueError, OSError, HTTPException, KeyError, TypeError, AttributeError) as exc:
