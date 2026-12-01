@@ -40,6 +40,8 @@ scripts/qwen-remote sessions --search '误差系数'
 scripts/qwen-remote chat --session <会话ID> --prompt '继续刚才的话题'
 scripts/qwen-remote chat --stream --session <会话ID> --prompt '逐步解释结果'
 scripts/qwen-remote history <会话ID>
+scripts/qwen-remote export <会话ID> --output 对话.txt
+scripts/qwen-remote --json export <会话ID> --output 对话.json
 scripts/qwen-remote remember --project 研发 术语 '本项目对该术语的说明' --if-revision absent
 scripts/qwen-remote --json memories --project 研发
 ```
@@ -85,6 +87,12 @@ scripts/qwen-remote --json memories --project 研发
 | `{"type":"error","detail":"…"}` | 显示错误，保留草稿供重试 |
 
 未收到终止事件就断线时，保留原问题和请求键。重新发送后，服务器会返回已保存的同一回答或重新生成。生成期间，另一终端仍能查看原历史，向同一会话发言或删除会话会收到 HTTP 409。
+
+### 导出自己的会话
+
+在网页打开目标会话，点「导出会话」选择纯文本或 JSON。下载的是开始生成文件时已经保存的全部消息，即使页面只加载了最近 40 条。导出期间可以继续输入；切换会话或退出会取消本页尚未完成的下载。终端的 `export` 命令使用相同数据，省略 `--output` 时写到标准输出，指定文件时会在完整接收后保存为新文件。
+
+API 使用个人令牌请求 `GET /api/sessions/{id}/export?format=txt` 或 `format=json`。TXT 适合阅读。JSON 的 `schema_version` 为 1，`session` 含会话 ID、模型层级、标题、项目和创建更新时间，`messages` 按顺序保留消息 ID、角色、正文及时间。内容限当前账号选中的会话，数据源是已经提交的问答；记忆被回答引用时，引文也会随正文保存。导出已有历史无需启动模型。
 
 ### 备份和恢复工作区
 
