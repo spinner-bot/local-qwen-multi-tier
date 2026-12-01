@@ -20,6 +20,16 @@ def manager_root() -> Path:
     return Path(os.environ.get("QWEN_MANAGER_HOME", run_dir() / "manager"))
 
 
+def valid_username(name) -> bool:
+    return isinstance(name, str) and re.fullmatch(r"[\w.-]{1,64}", name) is not None and name not in (".", "..")
+
+
+def workspace_path(root: Path, account_id: str) -> Path:
+    if not isinstance(account_id, str) or not re.fullmatch("[a-f0-9]{32}", account_id):
+        raise ValueError("用户 ID 无效")
+    return root / "users" / account_id / "chat.sqlite3"
+
+
 @dataclass(frozen=True)
 class Account:
     id: str
@@ -54,7 +64,7 @@ class Accounts:
         self.path.chmod(0o600)
 
     def issue(self, name: str, *, rotate: bool = False) -> str:
-        if not re.fullmatch(r"[\w.-]{1,64}", name) or name in (".", ".."):
+        if not valid_username(name):
             raise ValueError("用户名限 1–64 个字母、数字、下划线、点或连字符")
         token = "qw_" + secrets.token_urlsafe(32)
         digest = hashlib.sha256(token.encode()).hexdigest()
@@ -153,9 +163,7 @@ class Accounts:
                  "concurrency":limit} for name,enabled,models,limit in rows]
 
     def workspace_path(self, account: Account) -> Path:
-        if not re.fullmatch("[a-f0-9]{32}", account.id):
-            raise ValueError("用户 ID 无效")
-        return self.root / "users" / account.id / "chat.sqlite3"
+        return workspace_path(self.root, account.id)
 
     def workspace(self, account: Account) -> ConversationStore:
         return ConversationStore(self.workspace_path(account))

@@ -30,22 +30,47 @@ def record_completion(db, day, model, source, usage):
                 usage["prompt_tokens"] if usage else 0, usage["completion_tokens"] if usage else 0))
 
 
+def usage_period(through: date, days: int):
+    if not 1 <= days <= 365:
+        raise ValueError("天数须在 1 到 365 之间")
+    start = date.fromordinal(max(1, through.toordinal() - days + 1))
+    return {"from_date": start.isoformat(), "through_date": through.isoformat(), "timezone": "UTC"}
+
+
+def empty_totals():
+    return dict.fromkeys(("requests", "reported_requests", "prompt_tokens", "completion_tokens", "total_tokens"), 0)
+
+
+def add_counts(totals, item):
+    for key in totals:
+        totals[key] += item[key]
+
+
 def usage_report(db, through: date, days: int):
-    start = date.fromordinal(max(1, through.toordinal()-days+1)).isoformat()
-    fields = ("requests","reported_requests","prompt_tokens","completion_tokens","total_tokens")
-    totals = dict.fromkeys(fields,0)
+    period = usage_period(through, days)
+    totals = empty_totals()
     models = []
     for row in db.execute("""SELECT model,source,SUM(requests) AS requests,
                              SUM(reported_requests) AS reported_requests,SUM(prompt_tokens) AS prompt_tokens,
-                             SUM(completion_tokens) AS completion_tokens FROM daily_usage
+                             SUM(completion_tokens) AS completion_tokens,
+                             MIN(typeof(requests) = 'integer' AND requests >= 0
+                                 AND typeof(reported_requests) = 'integer' AND reported_requests BETWEEN 0 AND requests
+                                 AND typeof(prompt_tokens) = 'integer' AND prompt_tokens >= 0
+                                 AND typeof(completion_tokens) = 'integer' AND completion_tokens >= 0
+                                 AND (reported_requests > 0 OR (prompt_tokens = 0 AND completion_tokens = 0))
+                                 AND typeof(model) = 'text' AND length(model) > 0
+                                 AND source IN ('api', 'workspace')) AS valid
+                             FROM daily_usage
                              WHERE day BETWEEN ? AND ? GROUP BY model,source ORDER BY model,source""",
-                          (start,through.isoformat())):
+                          (period["from_date"], period["through_date"])):
         item = dict(row)
+        if item.pop("valid") != 1:
+            raise ValueError("用量账本包含无效计数")
         item["total_tokens"] = item["prompt_tokens"] + item["completion_tokens"]
-        for key in fields:
-            totals[key] += item[key]
+        add_counts(totals, item)
         models.append(item)
-    return {"from_date":start,"through_date":through.isoformat(),"timezone":"UTC","totals":totals,"by_model":models}
+    return {**period, "totals": totals, "by_model": models}
+
 
 def record_json_response(data, record):
     try:

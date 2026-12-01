@@ -1,11 +1,50 @@
 """Local management commands."""
 import argparse
+import json
 import sqlite3
 import zipfile
+from datetime import date
 from pathlib import Path
 
 from .accounts import Accounts, manager_root
+from .admin_usage import admin_usage
 from .backup import backup, restore
+
+
+def report_date(value):
+    try:
+        day = date.fromisoformat(value)
+        if day.isoformat() == value:
+            return day
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError("截止日期使用 YYYY-MM-DD")
+
+
+def print_usage(report):
+    states = {"ready": "可统计", "no_workspace": "尚无工作区", "legacy": "旧版无账本", "unavailable": "读取失败"}
+    reasons = {"busy": "数据库忙", "invalid_workspace": "工作区异常", "cannot_read": "无法读取"}
+    print(f"UTC {report['from_date']} 至 {report['through_date']}")
+    print("账号覆盖", "  ".join(f"{states[key]} {n}" for key, n in report["coverage"].items()))
+    fields = ("requests", "reported_requests", "prompt_tokens", "completion_tokens", "total_tokens")
+    header = ("完成次数", "有效回执", "输入 token", "输出 token", "合计 token")
+    print("账号", "凭据状态", "工作区", *header, sep="\t")
+    for row in report["accounts"]:
+        state = states[row["state"]]
+        if "reason" in row:
+            state += f"（{reasons[row['reason']]}）"
+        counts = [row["totals"][key] for key in fields] if "totals" in row else ["—"] * len(fields)
+        print(row["name"], "启用" if row["enabled"] else "已撤销", state, *counts, sep="\t")
+    if report["coverage"]["ready"]:
+        print("可统计账号小计", "", "", *(report["totals"][key] for key in fields), sep="\t")
+    else:
+        print("本次范围内没有可统计的账号。")
+    if report["by_model"]:
+        print("模型", "入口", *header, sep="\t")
+        for row in report["by_model"]:
+            print(row["model"], row["source"], *(row[key] for key in fields), sep="\t")
+    if not report["complete"]:
+        print("部分账号读取失败，小计仅含可统计账号。")
 
 
 def main():
@@ -23,6 +62,11 @@ def main():
         if name != "list":
             action.add_argument("label", help="本账号内唯一的设备名称")
     commands.add_parser("users", help="列出用户、授权模型与并发额度")
+    usage = commands.add_parser("usage", help="只读汇总本机账号推理用量")
+    usage.add_argument("--user", help="仅查询此账号，默认查询全部账号")
+    usage.add_argument("--days", type=int, default=30, help="UTC 日期数，1 到 365，默认 30")
+    usage.add_argument("--through", type=report_date, help="包含的最后一天，默认 UTC 今天")
+    usage.add_argument("--json", action="store_true", help="输出带覆盖状态的 JSON")
     access = commands.add_parser("access", help="设置用户可用模型与并发额度")
     access.add_argument("user")
     access.add_argument("--models", help="逗号分隔模型列表，或 all / none")
@@ -56,6 +100,15 @@ def main():
             return
         if args.command == "restore":
             print(restore(args.archive, args.into).resolve())
+            return
+        if args.command == "usage":
+            report = admin_usage(manager_root(), args.days, args.through, args.user)
+            if args.json:
+                print(json.dumps(report, ensure_ascii=False))
+            else:
+                print_usage(report)
+            if not report["complete"]:
+                parser.exit(3)
             return
         accounts = Accounts()
         if args.command == "users":
