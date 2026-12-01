@@ -25,17 +25,21 @@ def readonly(path: Path) -> sqlite3.Connection:
     return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
 
 
+def read_session_head(db, session_id):
+    row = db.execute(
+        """SELECT s.id, s.title,
+                  COALESCE((SELECT MAX(id) FROM messages WHERE session_id=s.id), 0) AS latest_id
+           FROM sessions AS s WHERE s.id=?""", (session_id,)
+    ).fetchone()
+    return dict(row) if row else None
+
+
 def session_head(path: Path, session_id: str) -> dict | None:
     if not path.is_file():
         return None
     with closing(readonly(path)) as db:
         db.row_factory = sqlite3.Row
-        row = db.execute(
-            """SELECT s.id, s.title,
-                      COALESCE((SELECT MAX(id) FROM messages WHERE session_id=s.id), 0) AS latest_id
-               FROM sessions AS s WHERE s.id=?""", (session_id,)
-        ).fetchone()
-    return dict(row) if row else None
+        return read_session_head(db, session_id)
 
 
 def recent_messages(db, session_id, limit):
@@ -56,6 +60,12 @@ class TitleChanged(ValueError):
     def __init__(self, current):
         super().__init__("会话标题已更改，请核对当前标题")
         self.current = current
+
+
+class SessionChanged(ValueError):
+    def __init__(self, head):
+        super().__init__("会话已有变化，请核对最新标题和消息后再删除")
+        self.head = head
 
 
 class ForkConflict(ValueError):
@@ -327,8 +337,15 @@ class ConversationStore:
                               "history_total_turns, history_included_turns FROM messages WHERE session_id=? ORDER BY id", (session_id,))
             yield dict(meta), map(public_message, rows)
 
-    def delete_session(self, session_id: str) -> bool:
+    def delete_session(self, session_id: str, expected: tuple[str, int] | None = None) -> bool:
         with self._connect() as db:
+            if expected is not None:
+                db.execute("BEGIN IMMEDIATE")
+                head = read_session_head(db, session_id)
+                if head is None:
+                    return False
+                if (head["title"], head["latest_id"]) != expected:
+                    raise SessionChanged(head)
             return bool(db.execute("DELETE FROM sessions WHERE id=?", (session_id,)).rowcount)
 
     def clear_history(self, session_id: str) -> None:
