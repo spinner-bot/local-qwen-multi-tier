@@ -467,7 +467,14 @@ def main():
                 if not page["has_more"]:
                     break
                 after=rows[-1]["id"]
-            emit(rows if args.json else [[r["role"],r["content"]] for r in rows],args.json)
+            if args.json:
+                emit(rows, True)
+            else:
+                for row in rows:
+                    role = row["role"]
+                    if row.get("origin_tier"):
+                        role += " · " + row["origin_tier"].upper()
+                    emit([[role, row["content"]]], False)
         elif args.cmd == "memories":
             rows = api.call("/api/memories?"+urlencode({"project":args.project}))
             emit(rows if args.json else [[r["key"],r["value"]] for r in rows],args.json)
