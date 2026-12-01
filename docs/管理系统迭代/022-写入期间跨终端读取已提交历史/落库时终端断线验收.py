@@ -88,11 +88,12 @@ def main():
                             time.sleep(.03)
                         else:
                             raise AssertionError("写锁释放后未完成提交")
-                    replay = json.loads(subprocess.check_output(cli, env=env, text=True, stderr=subprocess.PIPE))
+                    retry_cli = [*cli[:-1], "--stream" if mode == "--no-stream" else "--no-stream"]
+                    replay = json.loads(subprocess.check_output(retry_cli, env=env, text=True, stderr=subprocess.PIPE))
                     assert replay["content"] == "跨端答复" and len(calls)-prior_calls == 1
                     assert len(api.get(route).json()["messages"]) == 2
                     print(f"{mode}: CLI 在落库时断线，额度已释放。待提交时删除与同键再发均得 409；"
-                          "解锁后同键取回应答，模型调用 1 次，历史 2 条。", flush=True)
+                          "解锁后跨格式同键取回应答，模型调用 1 次，历史 2 条。", flush=True)
         finally:
             server.should_exit = True
             thread.join(8)
