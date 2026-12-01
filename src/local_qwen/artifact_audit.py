@@ -11,10 +11,10 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .artifacts import indexed_shards
+from .artifacts import REQUIRED_CONFIGS, indexed_shards
 
 INDEX = "model.safetensors.index.json"
-REQUIRED = ("config.json", "tokenizer_config.json", "tokenizer.json")
+REQUIRED = REQUIRED_CONFIGS
 OPTIONAL = (
     "generation_config.json", "configuration.json", "preprocessor_config.json",
     "video_preprocessor_config.json", "merges.txt", "vocab.json", "chat_template.jinja",
@@ -129,8 +129,11 @@ def audit_model_dir(root: Path, *, on_shard=None, require_marker=True) -> dict:
     for name in dict.fromkeys([*REQUIRED, *optional, *shards]):
         if name != INDEX:
             item, _ = check(name, index.get("revision"))
-            if name in shard_names and item["status"] == "verified" and not item["bytes_read"]:
-                item.update(status="invalid", detail="索引引用的分片为空")
+            if item["status"] == "verified" and not item["bytes_read"]:
+                if name in shard_names:
+                    item.update(status="invalid", detail="索引引用的分片为空")
+                elif name in REQUIRED:
+                    item.update(status="invalid", detail="必需配置文件为空")
             if name in shard_names and on_shard is not None:
                 checked_shards += 1
                 on_shard(checked_shards, len(shards), name)
