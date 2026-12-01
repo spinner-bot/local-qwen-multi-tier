@@ -33,8 +33,8 @@
 <section id="notes"><div class="notes-heading"><h2>记忆</h2><button id="export-memories" type="button">导出全部记忆 (.json)</button></div>
 <details id="memory-import-menu"><summary>从 JSON 恢复记忆</summary><form id="memory-import">
 <label>记忆文件<input type="file" id="memory-file" accept=".json,application/json" required></label>
-<div class="actions"><button id="memory-preview">预览差异</button><button type="button" id="memory-apply" hidden>确认补回缺失记忆</button></div>
-<p id="memory-review" role="status" hidden></p></form></details><label>适用范围<select id="scope"><option value="">个人</option></select></label>
+<p id="memory-review" role="status" hidden></p>
+<div class="actions"><button id="memory-preview">预览差异</button><button type="button" id="memory-apply" hidden>确认补回缺失记忆</button></div></form></details><label>适用范围<select id="scope"><option value="">个人</option></select></label>
 <div id="memories"></div><form id="save"><label>名称<input id="key" maxlength="100" required></label><label>内容<textarea id="value" maxlength="2000" rows="3" required></textarea></label><p id="memory-conflict" role="alert" hidden></p><button id="memory-save">保存记忆</button></form></section></div>
 <dialog id="delete-dialog" aria-labelledby="delete-heading" aria-describedby="delete-summary"><form id="delete-session">
 <h2 id="delete-heading">删除会话？</h2>
