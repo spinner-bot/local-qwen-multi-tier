@@ -62,6 +62,10 @@ async def sse_data(upstream):
     # A partial event at EOF has no terminating blank line.
 
 
+def finish_fields(reason):
+    return {"finish_reason": "length"} if reason == "length" else {}
+
+
 async def answer_fragments(upstream):
     finished = False
     async for data in sse_data(upstream):
@@ -80,25 +84,27 @@ async def answer_fragments(upstream):
         choice = choices[0]
         delta = choice["delta"]
         text = delta.get("content")
-        if text is not None:
-            if not isinstance(text, str):
-                raise ValueError("invalid content")
-            if text:
-                yield text
+        if text is not None and not isinstance(text, str):
+            raise ValueError("invalid content")
         reason = choice.get("finish_reason")
         if reason is not None:
             if reason not in ("stop", "length"):
                 raise ValueError("incomplete answer")
             finished = True
+        yield text, reason
     raise ValueError("missing end of stream")
 
 
 async def stream_turn(upstream, save, omitted, *, persist=asyncio.to_thread):
     parts = []
+    finish_reason = None
     try:
-        async for text in answer_fragments(upstream):
-            parts.append(text)
-            yield frame("delta", text=text)
+        async for text, reason in answer_fragments(upstream):
+            if reason is not None:
+                finish_reason = reason
+            if text:
+                parts.append(text)
+                yield frame("delta", text=text)
         answer = "".join(parts)
         if not answer.strip():
             raise ValueError("empty answer")
@@ -106,7 +112,7 @@ async def stream_turn(upstream, save, omitted, *, persist=asyncio.to_thread):
         yield frame("error", detail="模型回复中断，请重试此问题。")
         return
     try:
-        await persist(save, answer)
+        await persist(save, answer, finish_reason)
     except sqlite3.Error as exc:
         if database_busy(exc):
             yield frame("error", detail="数据库正忙，回答尚未保存，可用原请求键重试。", code="database_busy")
@@ -114,10 +120,10 @@ async def stream_turn(upstream, save, omitted, *, persist=asyncio.to_thread):
         logging.getLogger(__name__).exception("会话回答写入失败")
         yield frame("error", detail="回答保存失败，请重试此问题。")
         return
-    yield frame("done", omitted_history_turns=omitted)
+    yield frame("done", omitted_history_turns=omitted, **finish_fields(finish_reason))
 
 
-def replay_turn(answer, omitted):
+def replay_turn(answer, omitted, finish_reason=None):
     return StreamingResponse(iter((frame("delta", text=answer),
-                                   frame("done", omitted_history_turns=omitted))),
+                                   frame("done", omitted_history_turns=omitted, **finish_fields(finish_reason)))),
                              media_type=NDJSON, headers={"Cache-Control": "no-store"})
