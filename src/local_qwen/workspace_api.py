@@ -13,6 +13,7 @@ from .turn_stream import NDJSON, OwnedStream, replay_turn, stream_turn
 Project = Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)]
 Key = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 Content = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=24000)]
+Cursor = Annotated[int | None, Query(ge=1, le=2**63 - 1)]
 
 
 class NewSession(BaseModel):
@@ -63,6 +64,17 @@ def workspace_router(accounts, identity, open_completion, tiers):
         session = find(store, sid)
         rows = store.messages_after(sid, after, limit + 1)
         return {**session, "messages":rows[:limit], "has_more":len(rows) > limit}
+
+    @router.get("/sessions/{sid}/history")
+    def history(sid: str, limit: int = Query(40, ge=1, le=200), before: Cursor = None,
+                after: Cursor = None, through: Cursor = None, store=Depends(space)):
+        try:
+            page = store.history_page(sid, limit, before=before, after=after, through=through)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if page is None:
+            raise HTTPException(404, "会话或消息不存在")
+        return page
 
     @router.delete("/sessions/{sid}", status_code=204)
     async def remove(sid: str, user=Depends(identity), store=Depends(space)):
