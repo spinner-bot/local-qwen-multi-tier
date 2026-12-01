@@ -23,29 +23,25 @@ for gpu in "${candidates[@]}"; do
   [[ "$gpu" =~ ^(0|[1-9][0-9]*)$ ]] || { printf 'GPU 编号无效: %s\n' "$gpu" >&2; exit 2; }
   [[ -z "${seen[$gpu]:-}" ]] || continue
   seen[$gpu]=1
+  state=busy
   if [[ -e "$lock_dir/$gpu.lock" ]] && ! flock -ns "$lock_dir/$gpu.lock" true; then
-    if [[ "$count" == "--inspect" ]]; then printf '%s busy\n' "$gpu"; fi
     busy+=("GPU${gpu}:已预留")
-    continue
-  fi
-  memory=$(nvidia-smi --id="$gpu" --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null | tr -d '[:space:]') || memory=""
-  if [[ ! "$memory" =~ ^[0-9]+$ ]]; then
-    if [[ "$count" == "--inspect" ]]; then printf '%s unknown\n' "$gpu"; fi
+  elif ! memory=$(nvidia-smi --id="$gpu" --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null | tr -d '[:space:]') || [[ ! "$memory" =~ ^[0-9]+$ ]]; then
+    state=unknown
     printf '无法读取 GPU%s 显存状态\n' "$gpu" >&2
-    continue
-  fi
-  if ! processes=$(nvidia-smi --id="$gpu" --query-compute-apps=pid,process_name,used_memory --format=csv,noheader 2>/dev/null); then
-    if [[ "$count" == "--inspect" ]]; then printf '%s unknown\n' "$gpu"; fi
+  elif ! processes=$(nvidia-smi --id="$gpu" --query-compute-apps=pid,process_name,used_memory --format=csv,noheader 2>/dev/null); then
+    state=unknown
     busy+=("GPU${gpu}:进程查询失败")
-    continue
+  elif [[ "$allow_busy" == "--allow-busy" || ( "$memory" -le 2000 && -z "$processes" ) ]]; then
+    state=idle
+  else
+    busy+=("GPU${gpu}:${memory}MiB")
   fi
-  if [[ "$allow_busy" == "--allow-busy" || ( "$memory" -le 2000 && -z "$processes" ) ]]; then
-    if [[ "$count" == "--inspect" ]]; then printf '%s idle\n' "$gpu"; continue; fi
+  if [[ "$count" == "--inspect" ]]; then
+    printf '%s %s\n' "$gpu" "$state"
+  elif [[ "$state" == idle ]]; then
     selected+=("$gpu")
     ((${#selected[@]} >= count)) && break
-  else
-    if [[ "$count" == "--inspect" ]]; then printf '%s busy\n' "$gpu"; fi
-    busy+=("GPU${gpu}:${memory}MiB")
   fi
 done
 
