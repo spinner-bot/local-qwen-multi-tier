@@ -15,7 +15,7 @@
 <nav id="sessions" aria-label="历史会话"></nav><button id="more" hidden>更多会话</button></aside>
 <main class="conversation"><div class="title"><div><small id="context"></small><div class="heading-name"><h1 id="title">选择或新建会话</h1><button id="open-rename" type="button" hidden>改名</button></div></div><div class="session-actions"><button type="button" id="open-fork" hidden>分支续聊</button><details id="export-menu" hidden><summary>导出会话</summary>
 <div><button type="button" id="export-txt">纯文本 (.txt)</button><button type="button" id="export-json">JSON (.json)</button></div></details><button id="remove" hidden>删除会话</button></div></div>
-<p id="delete-change" role="status" hidden>会话已有变化，已保留全部消息。请核对最新记录后再决定是否删除。</p>
+<p id="delete-change" role="status" tabindex="-1" hidden>会话已有变化。请核对最新标题和问答，再决定是否删除。</p>
 <div id="history-nav" role="group" aria-label="对话记录翻页" hidden><button type="button" id="older">更早消息</button><button type="button" id="newer">较新消息</button><button type="button" id="latest">回到最新</button></div>
 <div id="messages" role="log" aria-label="对话记录"></div>
 <form id="compose" hidden><label for="prompt">消息</label><textarea id="prompt" rows="3" maxlength="24000" required></textarea><div class="actions"><label class="output-limit">本轮输出上限（token）<input id="max-tokens" type="number" min="1" max="8192" step="1" value="1024" required></label><span id="pending" role="status"></span><button type="button" id="cancel" hidden>停止等待</button><button id="send" class="primary">发送</button></div></form></main>
