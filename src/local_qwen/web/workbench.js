@@ -3,6 +3,7 @@ const el = id => document.getElementById(id);
 const state = {token:"", session:null, sessions:[], query:"", before:null, after:null, lastMessage:0, epoch:0, busy:false, abort:null, timer:null, awaitingText:false, retry:null};
 let noticeTimer;
 let memoryBase = null;
+let forkAttempt = null;
 let modelCatalogue = null;
 
 function notice(message) {
@@ -21,7 +22,8 @@ function logout() {
   el("login").hidden = false;
   el("runtime").textContent = "";
   resetExport();
-  el("export-menu").hidden = true;
+  resetFork();
+  el("open-fork").hidden = el("export-menu").hidden = true;
   modelCatalogue = null;
   el("model-details").open = false;
   el("model-details").removeAttribute("aria-busy");
@@ -112,7 +114,7 @@ document.addEventListener("visibilitychange", () => {
 });
 function renderSessions() {
   el("sessions").replaceChildren(...state.sessions.map(s => {
-    const item = button(s.title || ("新会话 · "+s.tier.toUpperCase()), () => openSession(s.id, s.match_id));
+    const item = button(s.tier.toUpperCase()+" · "+(s.title || "新会话"), () => openSession(s.id, s.match_id));
     if (s.match_excerpt && s.match_excerpt !== s.title) {
       const excerpt = document.createElement("small");
       excerpt.textContent = s.match_excerpt;
@@ -292,20 +294,21 @@ async function syncMessages(id, epoch) {
   if (page.messages.length) state.lastMessage = page.messages[page.messages.length-1].id;
   if (follow) history.scrollTop = history.scrollHeight;
 }
-async function openSession(id, match=null) {
+async function openSession(id, match=null, preserveDraft=false) {
   const switching = state.session && state.session.id !== id;
   const detail = await historyPage(id, match ? "through" : "", match);
   state.session=detail;
   el("title").textContent=detail.title || "新会话";
   el("context").textContent=[detail.tier.toUpperCase(),detail.project].filter(Boolean).join(" · ");
-  if (switching) el("prompt").value="";
+  if (switching && !preserveDraft) el("prompt").value="";
+  if (switching) resetFork();
   el("send").hidden=false; el("pending").textContent="";
   el("scope").replaceChildren(new Option("个人",""));
   if (detail.project) el("scope").add(new Option(detail.project,detail.project));
   el("key").value=el("value").value="";
   resetMemoryEditor();
   resetExport();
-  el("export-menu").hidden=el("compose").hidden=el("remove").hidden=false;
+  el("open-fork").hidden=el("export-menu").hidden=el("compose").hidden=el("remove").hidden=false;
   if (window.matchMedia("(max-width:550px)").matches && el("title").getBoundingClientRect().top >= innerHeight) {
     el("title").scrollIntoView({block:"start"});
   }
@@ -407,7 +410,7 @@ form("save",async () => {
 });
 function closeConversation(preserveDraft) {
   state.session=null; state.retry=null; state.lastMessage=0;
-  resetExport(); el("export-menu").hidden=true;
+  resetFork(); resetExport(); el("open-fork").hidden=el("export-menu").hidden=true;
   el("messages").replaceChildren();
   el("title").textContent="选择或新建会话"; el("context").textContent="";
   el("history-nav").hidden=el("remove").hidden=el("send").hidden=true;
@@ -416,6 +419,44 @@ function closeConversation(preserveDraft) {
   el("pending").textContent=el("compose").hidden ? "" : "原会话已删除，可在新会话继续这份草稿。";
   state.before=state.after=null;
 }
+function resetFork() {
+  forkAttempt = null;
+  el("fork-dialog").close();
+  el("fork-model").replaceChildren();
+  el("fork-error").hidden = true;
+}
+el("open-fork").onclick = () => action(async () => {
+  const source = state.session.id;
+  const models = (await api("/v1/models")).data;
+  if (!models.length) { notice("当前账号尚未分配可用于续聊的模型。"); return; }
+  const select = el("fork-model");
+  select.replaceChildren(...models.map(row => new Option(row.id.toUpperCase(), row.id)));
+  const previous = forkAttempt && forkAttempt.source === source && models.find(row => row.id === forkAttempt.model);
+  const preferred = previous || models.find(row => row.id !== state.session.tier) || models[0];
+  select.value = preferred.id;
+  el("fork-error").hidden = true;
+  el("fork-dialog").showModal();
+  // The generic action handler re-enables form controls when this lookup returns.
+  queueMicrotask(() => select.focus());
+});
+el("fork-cancel").onclick = () => el("fork-dialog").close();
+el("fork-dialog").oncancel = event => { if (state.busy) event.preventDefault(); };
+form("fork", async () => {
+  const source = state.session.id, model = el("fork-model").value;
+  if (!forkAttempt || forkAttempt.source !== source || forkAttempt.model !== model) {
+    forkAttempt = {source, model, key:crypto.randomUUID()};
+  }
+  try {
+    const branch = await api("/api/sessions/"+source+"/fork", "POST", {model}, {"Idempotency-Key":forkAttempt.key});
+    await list(false, "");
+    await openSession(branch.id, null, true);
+    el("prompt").focus();
+  } catch (error) {
+    if (!el("fork-dialog").open) throw error;
+    el("fork-error").textContent = error.message;
+    el("fork-error").hidden = false;
+  }
+});
 let exportController = null;
 function resetExport() {
   if (exportController) exportController.abort();
