@@ -18,7 +18,7 @@ declare -A seen=()
 selected=()
 busy=()
 for gpu in "${candidates[@]}"; do
-  [[ "$gpu" =~ ^[0-9]+$ ]] || { printf 'GPU 编号无效: %s\n' "$gpu" >&2; exit 2; }
+  [[ "$gpu" =~ ^(0|[1-9][0-9]*)$ ]] || { printf 'GPU 编号无效: %s\n' "$gpu" >&2; exit 2; }
   [[ -z "${seen[$gpu]:-}" ]] || continue
   seen[$gpu]=1
   if [[ -e "$lock_dir/$gpu.lock" ]] && ! flock -ns "$lock_dir/$gpu.lock" true; then
