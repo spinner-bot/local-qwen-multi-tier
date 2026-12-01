@@ -199,12 +199,13 @@ async function historyPage(id, direction="", cursor=null) {
   return page;
 }
 async function openSession(id, match=null) {
-  const same = state.session && state.session.id === id;
+  const switching = state.session && state.session.id !== id;
   const detail = await historyPage(id, match ? "through" : "", match);
   state.session=detail;
   el("title").textContent=detail.title || "新会话";
   el("context").textContent=[detail.tier.toUpperCase(),detail.project].filter(Boolean).join(" · ");
-  if (!same) el("prompt").value="";
+  if (switching) el("prompt").value="";
+  el("send").hidden=false; el("pending").textContent="";
   el("scope").replaceChildren(new Option("个人",""));
   if (detail.project) el("scope").add(new Option(detail.project,detail.project));
   el("key").value=el("value").value="";
@@ -245,13 +246,20 @@ form("save",async () => {
   await api("/api/memories","PUT",{key:el("key").value,value:el("value").value,project:el("scope").value});
   el("key").value=el("value").value=""; await listMemories();
 });
+function closeConversation(preserveDraft) {
+  state.session=null; state.retry=null; state.lastMessage=0;
+  el("messages").replaceChildren();
+  el("title").textContent="选择或新建会话"; el("context").textContent="";
+  el("history-nav").hidden=el("remove").hidden=el("send").hidden=true;
+  if (!preserveDraft) el("prompt").value="";
+  el("compose").hidden=!el("prompt").value;
+  el("pending").textContent=el("compose").hidden ? "" : "原会话已删除，可在新会话继续这份草稿。";
+  state.before=state.after=null;
+}
 el("remove").onclick=() => action(async () => {
   if (!confirm("删除此会话和全部消息？")) return;
   await api("/api/sessions/"+state.session.id,"DELETE");
-  state.session=null; el("messages").replaceChildren();
-  el("title").textContent="选择或新建会话"; el("context").textContent="";
-  el("history-nav").hidden=el("compose").hidden=el("remove").hidden=true;
-  state.before=state.after=null;
+  closeConversation(false);
   el("scope").replaceChildren(new Option("个人",""));
   el("key").value=el("value").value="";
   await list(); await listMemories();
