@@ -1,0 +1,15 @@
+test_add_only_replay_after_deletion_and_digest_conflict (test_memory_import.MemoryImportTests.test_add_only_replay_after_deletion_and_digest_conflict) ... ok
+test_authentication_before_body_disconnect_and_revocation_during_upload (test_memory_import.MemoryImportTests.test_authentication_before_body_disconnect_and_revocation_during_upload) ... ok
+test_capacity_and_target_changes_never_partially_apply (test_memory_import.MemoryImportTests.test_capacity_and_target_changes_never_partially_apply) ... ok
+test_device_revoked_while_waiting_for_workspace_write_lock (test_memory_import.MemoryImportTests.test_device_revoked_while_waiting_for_workspace_write_lock) ... ok
+test_failure_during_second_scope_rolls_back_first_and_receipt (test_memory_import.MemoryImportTests.test_failure_during_second_scope_rolls_back_first_and_receipt) ... ok
+test_invalid_files_are_rejected_without_creating_workspace (test_memory_import.MemoryImportTests.test_invalid_files_are_rejected_without_creating_workspace) ... ok
+test_limits_and_bounded_conflict_samples (test_memory_import.MemoryImportTests.test_limits_and_bounded_conflict_samples) ... ok
+test_mounted_gateway_allows_large_authenticated_archives_only_at_import_routes (test_memory_import.MemoryImportTests.test_mounted_gateway_allows_large_authenticated_archives_only_at_import_routes) ... ok
+test_preview_without_file_or_migration_and_account_binding (test_memory_import.MemoryImportTests.test_preview_without_file_or_migration_and_account_binding) ... ok
+test_revocation_before_commit_rolls_back_memories_and_replay_receipt (test_memory_import.MemoryImportTests.test_revocation_before_commit_rolls_back_memories_and_replay_receipt) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 1.572s
+
+OK
