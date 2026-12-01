@@ -6,13 +6,17 @@ import tempfile
 from contextlib import AsyncExitStack, ExitStack, contextmanager
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from starlette.concurrency import run_in_threadpool
+from starlette.requests import ClientDisconnect
 from starlette.responses import JSONResponse, StreamingResponse
 
-from .protocol import Completion
-from .store import ForkConflict, ForkDeleted, MemoryChanged, MemoryFull, SessionChanged, TitleChanged, memory_revision
+from .protocol import MAX_MESSAGE_CHARS, Completion
+from .store import (ForkConflict, ForkDeleted, ImportConflict, ImportDeleted, MemoryChanged, MemoryFull,
+                    SessionChanged, TitleChanged, memory_revision)
 from .transcript import write_transcript
+from .transcript_import import InvalidTranscript, staged_transcript
 from .turn_stream import NDJSON, OwnedStream, replay_turn, stream_turn, turn_metadata
 
 
@@ -60,7 +64,7 @@ class Memory(BaseModel):
     project: Project = ""
 
 
-def workspace_router(accounts, identity, open_completion, tiers):
+def workspace_router(accounts, identity, open_completion, tiers, *, import_max_bytes):
     router = APIRouter(prefix="/api")
     writing = set()
 
@@ -106,7 +110,7 @@ def workspace_router(accounts, identity, open_completion, tiers):
         prompt = "你是本地中文助手。"
         if notes:
             prompt += "以下是用户保存的背景资料。\n" + json.dumps(notes, ensure_ascii=False)
-        history, total = store.history_for_turn(session["id"])
+        history, total = store.history_for_turn(session["id"], MAX_MESSAGE_CHARS)
         messages = [{"role":"system","content":prompt}, *history, {"role":"user","content":content}]
         return messages, total
 
@@ -125,6 +129,52 @@ def workspace_router(accounts, identity, open_completion, tiers):
     def create(body: NewSession, user=Depends(identity), store=Depends(space)):
         permit_model(body.model, user)
         return store.session(store.create_session(body.model, body.project))
+
+    @router.post("/sessions/import", status_code=201, responses={200: {"description":"取回同一导入会话"}},
+                 openapi_extra={"requestBody":{"required":True,"content":{"application/json":{"schema":{"type":"object"}}}}})
+    async def import_session(request: Request, response: Response, model: str | None = Query(None, max_length=100),
+                             user=Depends(identity), store=Depends(space), request_key: RequestKey = ""):
+        if request.headers.get("content-type", "").partition(";")[0].strip().lower() != "application/json":
+            raise HTTPException(415, "请选择工作台导出的 JSON 会话文件")
+        if model is not None:
+            permit_model(model, user)
+        detail = f"会话导入超过服务器的 {import_max_bytes} 字节上限"
+        length = request.headers.get("content-length")
+        if length is not None:
+            if not length.isascii() or not length.isdigit() or len(length) > 20:
+                raise HTTPException(400, "无效的文件长度")
+            if int(length) > import_max_bytes:
+                raise HTTPException(413, detail)
+
+        def restore(source, digest):
+            with staged_transcript(source) as (meta, rows):
+                tier = model if model is not None else meta.tier
+                permit_model(tier, identity(request))
+                return store.import_session(meta, rows, tier, digest, request_key)
+
+        with tempfile.TemporaryFile() as source:
+            digest = hashlib.sha256()
+            size = 0
+            try:
+                async for block in request.stream():
+                    size += len(block)
+                    if size > import_max_bytes:
+                        raise HTTPException(413, detail)
+                    if block:
+                        digest.update(block)
+                        await run_in_threadpool(source.write, block)
+                restored, created = await run_in_threadpool(restore, source, digest.hexdigest())
+            except ClientDisconnect:
+                raise HTTPException(400, "导入连接已断开") from None
+            except InvalidTranscript as exc:
+                raise HTTPException(422, str(exc)) from None
+            except ImportConflict as exc:
+                raise HTTPException(409, str(exc)) from None
+            except ImportDeleted as exc:
+                raise HTTPException(410, str(exc)) from None
+        response.status_code = 201 if created else 200
+        response.headers["Cache-Control"] = "private, no-store"
+        return restored
 
     @router.post("/sessions/{sid}/fork", status_code=201, responses={200: {"description": "取回同一分支"}})
     def fork(sid: str, body: ForkSession, response: Response, request_key: RequestKey = "",

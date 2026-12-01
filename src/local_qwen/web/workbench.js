@@ -4,6 +4,7 @@ const state = {token:"", session:null, sessions:[], query:"", before:null, after
 let noticeTimer;
 let memoryBase = null;
 let forkAttempt = null;
+let importAttempt = null;
 let renameBase = null;
 let deleteReview = null;
 let titleSearchDirty = false;
@@ -32,6 +33,8 @@ function logout(reason="") {
   notice("");
   el("runtime").textContent = "";
   resetExport();
+  resetImport();
+  el("import-model").replaceChildren(new Option("沿用文件中的模型",""));
   resetDelete();
   resetRename();
   resetFork();
@@ -61,7 +64,7 @@ async function request(path, method, data, signal, headers={}) {
   const token = state.token;
   const response = await fetch(path, {method, signal, cache:"no-store",
     headers:{Authorization:"Bearer "+token, "Content-Type":"application/json", ...headers},
-    body:data === undefined ? undefined : JSON.stringify(data)});
+    body:data instanceof Blob ? data : data === undefined ? undefined : JSON.stringify(data)});
   if (token !== state.token) throw new LoginChanged();
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
@@ -489,6 +492,7 @@ async function refreshModels() {
     const select = el("model"), selected = select.value;
     select.replaceChildren(...catalogue.data.map(row => new Option(row.id.toUpperCase(), row.id)));
     if (catalogue.data.some(row => row.id === selected)) select.value = selected;
+    syncImportModels();
     if (!state.busy) updateCreateButton();
     showModelDetails();
   } catch (error) {
@@ -508,6 +512,7 @@ form("access",async () => {
   await refreshStatus();
   const models=await api("/v1/models");
   el("model").replaceChildren(...models.data.map(m => new Option(m.id.toUpperCase(),m.id)));
+  syncImportModels();
   await list();
   await listMemories();
   el("token").value="";
@@ -517,6 +522,41 @@ form("access",async () => {
   pollStatus(5000);
 });
 el("logout").onclick=() => logout();
+function syncImportModels() {
+  const select = el("import-model"), selected = select.value;
+  select.replaceChildren(new Option("沿用文件中的模型",""),
+    ...Array.from(el("model").options, option => new Option(option.text, option.value)));
+  if (Array.from(select.options).some(option => option.value === selected)) select.value = selected;
+}
+function resetImport() {
+  importAttempt = null;
+  el("import-session").reset();
+  el("import-menu").open = false;
+  el("import-status").textContent = "";
+  el("import-status").hidden = true;
+}
+form("import-session", async () => {
+  const file = el("import-file").files[0], model = el("import-model").value;
+  if (!file) return;
+  if (!importAttempt || importAttempt.file !== file || importAttempt.model !== model) {
+    importAttempt = {file, model, key:crypto.randomUUID()};
+  }
+  const status = el("import-status");
+  status.hidden = false;
+  status.textContent = "正在导入 "+file.name+"…";
+  try {
+    const path = "/api/sessions/import"+(model ? "?model="+encodeURIComponent(model) : "");
+    const restored = await api(path, "POST", file, {"Idempotency-Key":importAttempt.key});
+    if (!restored || typeof restored.id !== "string" || !restored.id) throw new Error("网关未确认导入，可重试此文件。");
+    await list(false, "");
+    await openSession(restored.id, null, true);
+    resetImport();
+    notice("已打开导入的会话。");
+  } catch (error) {
+    if (error instanceof LoginChanged) return;
+    status.textContent = error.message;
+  }
+});
 form("create",async () => {
   const s=await api("/api/sessions","POST",{model:el("model").value,project:el("project").value.trim()});
   await list(false, ""); await openSession(s.id);

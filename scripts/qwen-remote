@@ -5,6 +5,7 @@ import getpass
 import io
 import json
 import os
+import stat
 import sys
 import tempfile
 import time
@@ -49,7 +50,13 @@ class Client:
             headers["Idempotency-Key"] = request_key
         if memory_revision is not None:
             headers["X-Memory-Revision"] = memory_revision
-        payload = None if body is None else json.dumps(body, ensure_ascii=False).encode()
+        if isinstance(body, io.BufferedIOBase):
+            payload = body
+            info = os.fstat(body.fileno())
+            if stat.S_ISREG(info.st_mode):
+                headers["Content-Length"] = str(info.st_size-body.tell())
+        else:
+            payload = None if body is None else json.dumps(body, ensure_ascii=False).encode()
         request = Request(self.url+path, data=payload, method=method, headers=headers)
         try:
             return self.opener.open(request, timeout=1500)
@@ -369,6 +376,22 @@ def delete_session(api, args):
     emit({"id":args.session,"deleted":True} if args.json else "已删除会话", args.json)
 
 
+def import_session(api, args):
+    path = "/api/sessions/import"
+    if args.model:
+        path += "?" + urlencode({"model":args.model.lower()})
+    key = args.request_key or uuid.uuid4().hex
+    with args.file.open("rb") as source:
+        print("导入请求键（重试同一文件时使用 --request-key） "+key, file=sys.stderr)
+        with api.open(path, "POST", source, key) as response:
+            if response.status not in (200,201) or response.headers.get_content_type() != "application/json":
+                raise ValueError("网关未确认导入，请使用原请求键重试")
+            session = json.load(response)
+            if not isinstance(session, dict) or not isinstance(session.get("id"), str) or not session["id"]:
+                raise ValueError("网关未返回导入会话编号，请使用原请求键重试")
+    emit({**session,"request_key":key} if args.json else session["id"], args.json)
+
+
 def export_session(api, args):
     file_format = "json" if args.json else "txt"
     media = "application/json" if args.json else "text/plain"
@@ -438,6 +461,10 @@ def main():
     fork.add_argument("session", help="源会话 ID")
     fork.add_argument("--model", required=True, help="目标模型层级")
     fork.add_argument("--request-key", help="重试同一次分支时使用原键")
+    restore = sub.add_parser("import", help="从工作台导出的 JSON 恢复独立会话")
+    restore.add_argument("file", type=Path, help="会话 JSON 文件")
+    restore.add_argument("--model", help="继续对话的模型，默认沿用归档模型")
+    restore.add_argument("--request-key", help="同一次导入重试时使用原键")
     export = sub.add_parser("export", help="下载单个会话全部已保存的消息")
     export.add_argument("session")
     export.add_argument("--output", type=Path, help="另存为新文件，省略时写到标准输出")
@@ -560,6 +587,8 @@ def main():
                 emit({**branch, "request_key":key}, True)
             else:
                 print(branch["id"])
+        elif args.cmd == "import":
+            import_session(api, args)
         elif args.cmd == "export":
             export_session(api, args)
         elif args.cmd == "history":

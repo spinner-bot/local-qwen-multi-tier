@@ -7,6 +7,10 @@
 <div id="workspace" hidden>
 <aside><h2>会话</h2><form id="create">
 <label>模型<select id="model"></select></label><label>项目（可选）<input id="project" maxlength="80" placeholder="例如：研发笔记"></label><button>新建会话</button></form>
+<details id="import-menu"><summary>从 JSON 导入会话</summary><form id="import-session">
+<label>会话文件<input type="file" id="import-file" accept=".json,application/json" required></label>
+<label>继续对话的模型<select id="import-model"><option value="">沿用文件中的模型</option></select></label>
+<p id="import-status" role="status" hidden></p><button>导入为新会话</button></form></details>
 <details id="model-details"><summary>查看所选模型的启动条件</summary><p id="model-info" role="status"></p><button type="button" id="model-refresh">刷新状态</button></details>
 <details id="queue-panel"><summary>我的推理请求<span id="queue-count"></span></summary>
 <div id="queue-rows"></div><p id="queue-empty">当前没有在途请求。</p></details>

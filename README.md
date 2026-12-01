@@ -135,7 +135,7 @@ API 客户端可向 `POST /api/sessions/{id}/delete` 发送 `{"title":"核对时
 
 未收到终止事件就断线时，保留原问题、输出上限和请求键。重新发送后，服务器会返回已保存的同一回答或重新生成。生成期间，另一终端仍能查看原历史，向同一会话发言或删除会话会收到 HTTP 409。
 
-### 导出自己的会话
+### 分支续聊与导出自己的会话
 
 要从小模型切到大模型继续讨论，在已打开的会话点「分支续聊」，选择目标模型后点「创建并打开」。新分支继承全部已保存的问答、标题和项目，后续发言各自保存。原会话中正在生成的回答会在提交后进入原会话。未发送的网页草稿可以带到新分支。创建分支期间模型可保持待机，发送下一条消息时才需要显卡。
 
@@ -144,6 +144,24 @@ API 客户端可向 `POST /api/sessions/{id}/delete` 发送 `{"title":"核对时
 在网页打开目标会话，点「导出会话」选择纯文本或 JSON。下载的是开始生成文件时已经保存的全部消息，即使页面只加载了最近 40 条。导出期间可以继续输入；切换会话或退出会取消本页尚未完成的下载。终端的 `export` 命令使用相同数据，省略 `--output` 时写到标准输出，指定文件时会在完整接收后保存为新文件。
 
 API 使用个人令牌请求 `GET /api/sessions/{id}/export?format=txt` 或 `format=json`。TXT 适合阅读。JSON 的 `schema_version` 为 1，`session` 含会话 ID、模型层级、标题、项目和创建更新时间，`messages` 按顺序保留消息 ID、角色、正文及时间。内容限当前账号选中的会话，数据源是已经提交的问答；记忆被回答引用时，引文也会随正文保存。导出已有历史无需启动模型。
+
+### 从个人 JSON 导出恢复会话
+
+在工作台的会话侧栏展开「从 JSON 导入会话」，选择文件和有权使用的模型，点「导入为新会话」。默认沿用文件中的模型。导入会打开一份独立副本，保留标题、项目和全部问答。输入框中的草稿会带到副本，点「发送」才会提交。临时断网时，在同一页面保留文件和模型选择，再点一次即可取回同一份副本。
+
+终端可使用下面的命令。第一行备份个人会话，第二行在当前账号下恢复到 L2，第三行用新会话编号续聊。可从另一台设备执行后两行。
+
+```bash
+scripts/qwen-remote --json export "$session" --output 交接.json
+restored=$(scripts/qwen-remote import 交接.json --model l2 --request-key handoff-01)
+scripts/qwen-remote chat --session "$restored" --prompt '继续上次的讨论'
+```
+
+程序集成可向 `POST /api/sessions/import` 发送原始 UTF-8 JSON 文件，设置 `Content-Type: application/json` 和个人或设备令牌。可用查询参数 `?model=l2` 指定续聊模型。首次返回 201 和新会话信息。可选的 `Idempotency-Key` 在当前账号内生效，重试须使用相同文件字节和目标模型。成功重试返回 200 和同一编号，键已用于其他文件或模型返回 409，原副本已删除返回 410。CLI 会在上传前将请求键写到标准错误。再次主动导入另一份副本可换新键。
+
+导入接受 `schema_version: 1` 的工作台 JSON，兼容早期未记录截断与历史范围的导出。会话与消息使用当前工作区分配的编号。创建时间、更新时间、消息时间、正文以及文件内已有的助手来源和生成信息会保存。切换模型时，此前回答会标出原模型。后续提问只读取当前账号的个人及同名项目记忆。单条历史消息超过推理接口的 200,000 字符上限时，完整原文仍可查看和导出；下一问带入该轮之后可容纳的最近完整问答，并记录实际参考轮数。
+
+导入只写工作区，模型保持原运行状态。默认文件上限为 256 MiB，可用 `scripts/qwen-manager serve --import-max-mib 512` 调整。普通 API 的请求体上限仍为 1 MiB。超过文件上限返回 413，媒体类型错误返回 415，文件损坏或格式不符返回 422。服务器校验文件后才在一笔事务中保存会话。
 
 ### 备份和恢复工作区
 
@@ -283,7 +301,7 @@ l3 → l2 → l1
 ```bash
 # 环境（一次性）
 /data/Users/zrh/.envs/bin/micromamba create -p /data/Users/zrh/.envs/envs/vllm python=3.11 -y
-/data/Users/zrh/.envs/envs/vllm/bin/pip install vllm "huggingface_hub[cli]"
+/data/Users/zrh/.envs/envs/vllm/bin/pip install vllm ijson "huggingface_hub[cli]"
 
 # 提前准备权重，下载后核对内容再写入就绪标记（可断点续传，不占 GPU）
 scripts/download-models

@@ -42,10 +42,16 @@ def session_head(path: Path, session_id: str) -> dict | None:
         return read_session_head(db, session_id)
 
 
-def recent_messages(db, session_id, limit):
-    rows = db.execute("SELECT role, content FROM messages WHERE session_id=? ORDER BY id DESC LIMIT ?",
-                      (session_id, limit)).fetchall()
-    return [dict(row) for row in reversed(rows)]
+def recent_messages(db, session_id, limit, max_chars=None):
+    if max_chars is None:
+        rows = db.execute("SELECT role,content FROM messages WHERE session_id=? ORDER BY id DESC LIMIT ?",
+                          (session_id, limit))
+    else:
+        # SQLite can read the BLOB byte length without materializing a very large TEXT field.
+        rows = db.execute("""SELECT role,CASE WHEN length(CAST(content AS BLOB)) <= ? THEN content END AS content
+                             FROM messages WHERE session_id=? ORDER BY id DESC LIMIT ?""",
+                          (4 * max_chars, session_id, limit))
+    return [dict(row) for row in reversed(rows.fetchall())]
 
 
 def public_message(row):
@@ -73,6 +79,14 @@ class ForkConflict(ValueError):
 
 
 class ForkDeleted(ValueError):
+    pass
+
+
+class ImportConflict(ValueError):
+    pass
+
+
+class ImportDeleted(ValueError):
     pass
 
 
@@ -183,6 +197,33 @@ class ConversationStore:
             row = db.execute("SELECT * FROM sessions WHERE id=?", (branch_id,)).fetchone()
             return dict(row), True
 
+    def import_session(self, meta, rows, tier: str, digest: str, request_key: str):
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if request_key:
+                receipt = db.execute("SELECT * FROM import_receipts WHERE request_key=?", (request_key,)).fetchone()
+                if receipt:
+                    if (receipt["digest"], receipt["tier"]) != (digest, tier):
+                        raise ImportConflict("这个导入请求键已用于其他文件或模型")
+                    if receipt["session_id"] is None:
+                        raise ImportDeleted("这个请求导入的会话已删除")
+                    result = db.execute("SELECT * FROM sessions WHERE id=?", (receipt["session_id"],)).fetchone()
+                    return dict(result), False
+
+            sid = uuid.uuid4().hex[:12]
+            db.execute("""INSERT INTO sessions(id,tier,title,project,created_at,updated_at) VALUES (?,?,?,?,?,?)""",
+                       (sid, tier, meta.title, meta.project, meta.created_at, meta.updated_at))
+            source = meta.tier if meta.tier != tier else None
+            db.executemany("""INSERT INTO messages(session_id,role,content,created_at,origin_tier,finish_reason,
+                              history_total_turns,history_included_turns) VALUES (?,?,?,?,?,?,?,?)""",
+                           ((sid, role, content, stamp, origin or (source if role == "assistant" else None),
+                             reason, total, included) for role, content, stamp, origin, reason, total, included in rows))
+            if request_key:
+                db.execute("INSERT INTO import_receipts(request_key,digest,tier,session_id) VALUES (?,?,?,?)",
+                           (request_key,digest,tier,sid))
+            result = db.execute("SELECT * FROM sessions WHERE id=?", (sid,)).fetchone()
+        return dict(result), True
+
     def session(self, session_id: str) -> dict | None:
         with self._connect() as db:
             row = db.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
@@ -268,14 +309,20 @@ class ConversationStore:
         with self._connect() as db:
             return recent_messages(db, session_id, limit)
 
-    def history_for_turn(self, session_id: str):
-        """Read the last 20 committed pairs and their total from a single snapshot."""
+    def history_for_turn(self, session_id: str, max_chars=None):
+        """Read the newest representable suffix and the total from a single snapshot."""
         with self._connect() as db:
             db.execute("BEGIN")
-            rows = recent_messages(db, session_id, 40)
+            rows = recent_messages(db, session_id, 40, max_chars)
             count = len(rows)
             if count == 40:
                 count = db.execute("SELECT COUNT(*) FROM messages WHERE session_id=?", (session_id,)).fetchone()[0]
+        if max_chars is not None:
+            for index in range(len(rows) - 1, -1, -1):
+                content = rows[index]["content"]
+                if content is None or len(content) > max_chars:
+                    rows = rows[(index // 2 + 1) * 2:]
+                    break
         return rows, count // 2
 
     def messages_after(self, session_id: str, after: int, limit: int) -> list[dict]:

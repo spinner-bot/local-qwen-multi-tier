@@ -29,6 +29,9 @@ class CompletionRequestID:
         await self.app(scope, receive, identified)
 
 
+IMPORT_PATH = "/api/sessions/import"
+
+
 class RequestLimits:
     def __init__(self, app, limit=1024 * 1024):
         self.app = app
@@ -36,6 +39,11 @@ class RequestLimits:
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or scope["method"] not in {"POST", "PUT", "PATCH"}:
+            await self.app(scope, receive, send)
+            return
+        path = scope.get("path", "").rstrip("/")
+        if scope["method"] == "POST" and path in (IMPORT_PATH, scope.get("root_path", "").rstrip("/") + IMPORT_PATH):
+            # The import route authenticates before reading and bounds its own streamed upload.
             await self.app(scope, receive, send)
             return
         body = bytearray()

@@ -50,15 +50,15 @@ class ConversationStoreTests(unittest.TestCase):
         for index in range(20):
             self.store.append_turn(sid, f"q{index}", f"a{index}")
 
-        def interleave(db, session_id, limit):
-            rows = recent_messages(db, session_id, limit)
+        def interleave(db, session_id, limit, max_chars=None):
+            rows = recent_messages(db, session_id, limit, max_chars)
             self.store.append_turn(sid, "q20", "a20")
             return rows
 
         with patch("local_qwen.store.recent_messages", interleave):
-            rows, total = self.store.history_for_turn(sid)
+            rows, total = self.store.history_for_turn(sid, max_chars=100)
         self.assertEqual((rows[0]["content"], rows[-1]["content"], total), ("q0", "a19", 20))
-        rows, total = self.store.history_for_turn(sid)
+        rows, total = self.store.history_for_turn(sid, max_chars=100)
         self.assertEqual((rows[0]["content"], rows[-1]["content"], total), ("q1", "a20", 21))
 
     def test_clear_removes_history_but_keeps_session(self):
