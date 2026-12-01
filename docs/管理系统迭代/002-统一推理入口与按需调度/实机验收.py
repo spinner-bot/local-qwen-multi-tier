@@ -67,13 +67,26 @@ def main():
             accounts = Accounts(root / "state")
             auth = {"Authorization":"Bearer " + accounts.issue("验收")}
             try:
-                with TestClient(create_app(accounts, backend_port=port, idle=0)) as client:
+                with TestClient(create_app(accounts, backend_port=port, idle=1)) as client:
                     response = client.post("/v1/chat/completions", headers=auth,
                         json={"model":"l1","messages":[{"role":"user","content":"只输出 1+1 的阿拉伯数字结果。"}]})
                     response.raise_for_status()
                     answer = response.json()["choices"][0]["message"]["content"].strip()
                     assert "2" in answer, answer
                     print("L1 CPU 实际回答", repr(answer))
+                    client.put("/api/memories", headers=auth, json={"project":"验收",
+                               "key":"用户代号","value":"琥珀"}).raise_for_status()
+                    session = client.post("/api/sessions", headers=auth,
+                                          json={"project":"验收","model":"l1"})
+                    session.raise_for_status()
+                    route = "/api/sessions/"+session.json()["id"]
+                    turn = client.post(route+"/turns", headers=auth,
+                                       json={"content":"我的代号是什么？请只输出代号。"})
+                    turn.raise_for_status()
+                    recalled = turn.json()["content"].strip()
+                    assert "琥珀" in recalled, recalled
+                    print("L1 从项目记忆回答",repr(recalled))
+                    assert client.get(route,headers=auth).json()["messages"][-1]["content"] == recalled
                     for _ in range(100):
                         if client.get("/api/status", headers=auth).json()["model"] is None:
                             break
