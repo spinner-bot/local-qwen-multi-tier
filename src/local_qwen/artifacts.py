@@ -24,7 +24,8 @@ def verify_model_dir(model_dir: Path) -> list[str]:
         index = json.loads(index_path.read_text(encoding="utf-8"))
         weights = index["weight_map"]
         if not isinstance(weights, dict) or not all(
-            isinstance(name, str) and name and Path(name).name == name and "\0" not in name
+            isinstance(name, str) and name and "\0" not in name
+            and not Path(name).is_absolute() and ".." not in Path(name).parts
             for name in weights.values()
         ):
             raise ValueError("weight_map 应包含有效的分片文件名")
