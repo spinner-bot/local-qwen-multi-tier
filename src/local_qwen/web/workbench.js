@@ -5,6 +5,7 @@ let noticeTimer;
 let memoryBase = null;
 let forkAttempt = null;
 let renameBase = null;
+let deleteReview = null;
 let titleSearchDirty = false;
 let modelCatalogue = null;
 let statusSequence = 0;
@@ -31,6 +32,7 @@ function logout(reason="") {
   notice("");
   el("runtime").textContent = "";
   resetExport();
+  resetDelete();
   resetRename();
   resetFork();
   el("open-rename").hidden = el("open-fork").hidden = el("export-menu").hidden = true;
@@ -71,6 +73,7 @@ async function request(path, method, data, signal, headers={}) {
     }
     const failure = new Error(typeof error.detail === "string" ? error.detail : "请求失败 ("+response.status+")");
     failure.status = response.status;
+    failure.code = error.code;
     if (error.code === "title_changed") failure.currentTitle = error.current_title;
     throw failure;
   }
@@ -384,7 +387,7 @@ async function followSession(id, epoch, head) {
     state.sessions = state.sessions.filter(row => row.id !== id);
     renderSessions();
     el("no-matches").hidden = !state.query || state.sessions.length > 0;
-    notice("此会话已在其他终端删除。");
+    notice("此会话已删除。");
     return;
   }
   if (state.session.title !== head.title) {
@@ -439,7 +442,7 @@ async function openSession(id, match=null, preserveDraft=false) {
   el("title").textContent=detail.title || "新会话";
   el("context").textContent=[detail.tier.toUpperCase(),detail.project].filter(Boolean).join(" · ");
   if (switching && !preserveDraft) el("compose").reset();
-  if (switching) { resetFork(); resetRename(); }
+  if (switching) { resetFork(); resetRename(); resetDelete(); }
   el("send").hidden=false; el("pending").textContent="";
   el("scope").replaceChildren(new Option("个人",""));
   if (detail.project) el("scope").add(new Option(detail.project,detail.project));
@@ -549,7 +552,7 @@ form("save",async () => {
 });
 function closeConversation(preserveDraft) {
   state.session=null; state.retry=null; state.lastMessage=0;
-  resetRename(); resetFork(); resetExport();
+  resetRename(); resetFork(); resetExport(); resetDelete();
   el("open-rename").hidden=el("open-fork").hidden=el("export-menu").hidden=true;
   el("messages").replaceChildren();
   el("title").textContent="选择或新建会话"; el("context").textContent="";
@@ -704,10 +707,64 @@ async function downloadSession(format) {
 for (const format of ["txt","json"]) {
   el("export-"+format).onclick = () => downloadSession(format);
 }
-el("remove").onclick=() => action(async () => {
-  if (!confirm("删除此会话和全部消息？")) return;
-  await api("/api/sessions/"+state.session.id,"DELETE");
-  closeConversation(false);
+function resetDelete() {
+  deleteReview = null;
+  el("delete-dialog").close();
+  el("delete-summary").textContent = el("delete-error").textContent = "";
+  el("delete-error").hidden = el("delete-change").hidden = true;
+}
+el("remove").onclick = () => {
+  if (!state.session || state.busy) return;
+  resetDelete();
+  const {id, title} = state.session;
+  deleteReview = {id, title, latest_id:state.lastMessage};
+  const last = el("messages").lastElementChild;
+  let preview = "当前页面尚无消息。";
+  if (last) {
+    const content = last.textContent.slice(last.firstChild.textContent.length);
+    const excerpt = content.match(/^.{0,120}/su)[0];
+    preview = "页面最后一条消息："+excerpt+(excerpt.length < content.length ? "…" : "");
+  }
+  el("delete-summary").textContent = "将删除「"+(title || "未命名会话")+"」和全部已保存的问答。此操作无法撤销。\n\n"+preview;
+  el("delete-dialog").showModal();
+  el("delete-cancel").focus();
+};
+el("delete-cancel").onclick = resetDelete;
+el("delete-dialog").oncancel = event => {
+  event.preventDefault();
+  if (!state.busy) resetDelete();
+};
+form("delete-session", async () => {
+  if (!deleteReview) return;
+  const {id, title, latest_id} = deleteReview, epoch = state.epoch;
+  try {
+    const response = await request("/api/sessions/"+id+"/delete","POST",{title, latest_id});
+    if (response.status !== 204) throw new Error("网关未确认删除，请重新查看会话。");
+  } catch (error) {
+    if (!ownsView(id, epoch)) return;
+    if (error.code === "session_not_found") { await followSession(id, epoch, null); return; }
+    if (error.code === "session_changed") {
+      resetDelete();
+      let page;
+      try { page = await historyData(id); }
+      catch (refreshError) {
+        if (refreshError.status === 404 && ownsView(id, epoch)) { await followSession(id, epoch, null); return; }
+        throw refreshError;
+      }
+      if (!ownsView(id, epoch)) return;
+      showHistory(page);
+      el("delete-change").hidden = false;
+      el("delete-change").focus();
+      await reflectTitle(id, epoch, page.title);
+      return;
+    }
+    el("delete-error").textContent = error.status === 404 || error.status === 405
+      ? "当前网关未提供核对删除接口，请更新网关后重试。" : error.message;
+    el("delete-error").hidden = false;
+    return;
+  }
+  if (!ownsView(id, epoch)) return;
+  closeConversation(true);
   resetMemoryEditor();
   el("scope").replaceChildren(new Option("个人",""));
   el("key").value=el("value").value="";

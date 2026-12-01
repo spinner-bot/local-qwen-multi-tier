@@ -44,6 +44,7 @@ class WorkspaceContentionTests(unittest.IsolatedAsyncioTestCase):
         plain = self.route
         stream = "/api/sessions/" + self.store.create_session("l1")
         deletion = "/api/sessions/" + self.store.create_session("l1")
+        reviewed = "/api/sessions/" + self.store.create_session("l1")
         headers = {**self.auth, "Idempotency-Key":"unique-key"}
         payload = {"content":"question"}
         def turns(path, stream=False):
@@ -52,7 +53,8 @@ class WorkspaceContentionTests(unittest.IsolatedAsyncioTestCase):
         with closing(sqlite3.connect(self.store.path)) as db:
             db.execute("BEGIN IMMEDIATE")
             jobs = [asyncio.create_task(call) for call in
-                    (turns(plain), turns(stream, True), self.api.delete(deletion, headers=self.auth))]
+                    (turns(plain), turns(stream, True), self.api.delete(deletion, headers=self.auth),
+                     self.api.post(reviewed+"/delete", headers=self.auth, json={"title":"","latest_id":0}))]
             try:
                 # Both models have returned their answer; saving is now subject to the held writer lock.
                 for _ in range(100):
@@ -67,8 +69,8 @@ class WorkspaceContentionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(all(r.status_code == 200 for r in responses))
                 self.assertEqual(responses[1].json(), [])
                 self.assertEqual(responses[2].json()["messages"], [])
-                ordinary, streaming, removed = await asyncio.wait_for(asyncio.gather(*jobs), 9)
-                for response in (ordinary, removed):
+                ordinary, streaming, removed, guarded = await asyncio.wait_for(asyncio.gather(*jobs), 9)
+                for response in (ordinary, removed, guarded):
                     self.assertEqual(response.status_code, 503)
                     self.assertEqual(response.headers["Retry-After"], "1")
                     self.assertEqual(response.json()["code"], "database_busy")
@@ -108,6 +110,8 @@ class WorkspaceContentionTests(unittest.IsolatedAsyncioTestCase):
                         with suppress(asyncio.CancelledError):
                             await asyncio.wait_for(job, 2)
                         self.assertEqual((await self.api.delete(route, headers=self.auth)).status_code, 409)
+                        reviewed = await self.api.post(route+"/delete", headers=self.auth, json={"title":"","latest_id":0})
+                        self.assertEqual(reviewed.status_code, 409)
                         self.assertEqual((await self.api.post(route+"/turns", headers=key, json=payload)).status_code, 409)
                         self.assertEqual(self.store.history(sid), [])
                     finally:

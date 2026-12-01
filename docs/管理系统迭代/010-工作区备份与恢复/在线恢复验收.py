@@ -20,12 +20,12 @@ def command(env, *args):
 
 
 @contextmanager
-def gateway(env):
+def gateway(env, *, manager=MANAGER):
     with socket.socket() as first, socket.socket() as second:
         first.bind(("127.0.0.1", 0))
         second.bind(("127.0.0.1", 0))
         port, backend = first.getsockname()[1], second.getsockname()[1]
-    proc = subprocess.Popen([MANAGER, "serve", "--port", str(port), "--backend-port", str(backend),
+    proc = subprocess.Popen([manager, "serve", "--port", str(port), "--backend-port", str(backend),
                              "--idle-seconds", "1"], env=env, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL)
     try:

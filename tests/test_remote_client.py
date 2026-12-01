@@ -30,7 +30,7 @@ class RemoteClientTest(unittest.TestCase):
             env = {**os.environ,"QWEN_MANAGER_TOKEN":token}
             def shell(*args, ok=True):
                 result = subprocess.run([REPO_ROOT/"scripts/qwen-remote","--url",url,"--json",*args],
-                                        env=env, text=True,capture_output=True,timeout=10)
+                                        env=env, text=True,stdin=subprocess.DEVNULL,capture_output=True,timeout=10)
                 if ok:
                     self.assertEqual(result.returncode,0,result.stderr)
                     return json.loads(result.stdout)
@@ -72,6 +72,17 @@ class RemoteClientTest(unittest.TestCase):
                         with httpx.Client(trust_env=False,headers={"Authorization":"Bearer "+token}) as browser:
                             self.assertEqual(len(browser.get(url+"/api/sessions/"+sid).json()["messages"]),4)
                         if run:
+                            branch = shell("fork",sid,"--model","l1")["id"]
+                            seen = shell("status","--session",branch)["session"]
+                            args = ["delete",branch,"--if-latest",str(seen["latest_id"])]
+                            self.assertIn("非交互",shell("delete",branch,ok=False))
+                            self.assertIn("一起提供",shell(*args,ok=False))
+                            shell("rename",branch,"更新标题")
+                            self.assertIn("412",shell(*args,"--if-title",seen["title"],ok=False))
+                            self.assertEqual(len(shell("history",branch)),4)
+                            self.assertEqual(shell(*args,"--if-title","更新标题"),{"id":branch,"deleted":True})
+                            self.assertEqual(len(shell("history",sid)),4)
+                            self.assertEqual(len(calls),2)
                             self.assertEqual(shell("forget","测站","--project","观测"),{"deleted":True})
                             accounts.revoke("remote")
                             self.assertIn("401",shell("models",ok=False))
