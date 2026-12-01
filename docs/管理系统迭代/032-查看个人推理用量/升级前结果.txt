@@ -1,0 +1,4 @@
+独立推理即时响应带用量 {'prompt_tokens': 17, 'completion_tokens': 2, 'total_tokens': 19}
+工作区首次回答和同键重放是否含用量 False False
+历史助手记录是否含用量 False
+个人用量 GET /api/usage 返回 404
