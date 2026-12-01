@@ -127,3 +127,60 @@ class MemoryExportTests(unittest.TestCase):
                     endpoint(self.workspace)
             self.assertTrue(file.closed)
         self.workspace.remember("after-error", "saved")
+
+
+class MemoryDownloadTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.dest = self.root / "个人.json"
+        self.data = json.dumps(EMPTY).encode()
+        self.status, self.media, self.size = 200, "application/json", len(self.data)
+        owner = self
+        class Reply(BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path != ROUTE or self.headers.get("Authorization") != "Bearer example":
+                    self.send_error(403)
+                    return
+                self.send_response(owner.status)
+                self.send_header("Content-Type", owner.media)
+                self.send_header("Content-Length", str(owner.size))
+                self.end_headers()
+                self.wfile.write(owner.data)
+            def log_message(self, *args):
+                pass
+        self.server = self.enterContext(ThreadingHTTPServer(("127.0.0.1", 0), Reply))
+        thread = Thread(target=self.server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(self.server.shutdown)
+
+    def cli(self, *args):
+        return subprocess.run([REPO_ROOT / "scripts/qwen-remote", "--url",
+                               f"http://127.0.0.1:{self.server.server_port}", "export-memories", *args],
+                              capture_output=True, env={**os.environ, "QWEN_MANAGER_TOKEN": "example"}, timeout=10)
+
+    def test_stdout_and_private_new_file(self):
+        result = self.cli()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, self.data)
+        result = self.cli("--output", self.dest)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, b"")
+        self.assertEqual(self.dest.read_bytes(), self.data)
+        self.assertEqual(self.dest.stat().st_mode & 0o777, 0o600)
+        self.dest.write_bytes(b"previous")
+        self.assertNotEqual(self.cli("--output", self.dest).returncode, 0)
+        self.assertEqual(self.dest.read_bytes(), b"previous")
+
+    def test_interrupted_transfer_unexpected_type_and_legacy_route(self):
+        for status, media, size, message in ((200, "application/json", 50000, "不完整"),
+                                            (200, "text/html", len(self.data), "格式"),
+                                            (404, "application/json", len(self.data), "升级网关"),
+                                            (401, "application/json", len(self.data), "401")):
+            with self.subTest(status=status, media=media):
+                self.status, self.media, self.size = status, media, size
+                result = self.cli("--output", self.dest)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr.decode())
+                self.assertFalse(result.stdout)
+                self.assertEqual(list(self.root.iterdir()), [])
