@@ -19,13 +19,23 @@ import json, os, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 os.environ["CUDA_VISIBLE_DEVICES"] = ""
 import torch
-from transformers import AutoModelForImageTextToText, AutoTokenizer
+from transformers import AutoModelForImageTextToText, AutoTokenizer, TextStreamer
 torch.set_num_threads(4)
 path = sys.argv[2]
 tier = sys.argv[sys.argv.index("--served-model-name") + 1]
 port = int(sys.argv[sys.argv.index("--port") + 1])
 tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True)
 model = AutoModelForImageTextToText.from_pretrained(path, dtype="auto", local_files_only=True).eval()
+class AnswerStream(TextStreamer):
+    def __init__(self, output):
+        super().__init__(tokenizer, skip_prompt=True, skip_special_tokens=True)
+        self.output = output
+    def on_finalized_text(self, text, stream_end=False):
+        if text:
+            chunk = {"choices":[{"delta":{"content":text},"finish_reason":None}]}
+            self.output.write(("data: " + json.dumps(chunk, ensure_ascii=False) + "\n\n").encode())
+            self.output.flush()
+
 class Handler(BaseHTTPRequestHandler):
     def reply(self, body):
         assert self.headers["Authorization"] == "Bearer " + os.environ["VLLM_API_KEY"]
@@ -39,6 +49,16 @@ class Handler(BaseHTTPRequestHandler):
         prompt = tokenizer.apply_chat_template(data["messages"], tokenize=False,
             add_generation_prompt=True, enable_thinking=False)
         inputs = tokenizer(prompt, return_tensors="pt")
+        if data.get("stream"):
+            assert self.headers["Authorization"] == "Bearer " + os.environ["VLLM_API_KEY"]
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.end_headers()
+            with torch.inference_mode():
+                model.generate(**inputs, max_new_tokens=12, do_sample=False, streamer=AnswerStream(self.wfile))
+            self.wfile.write(b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+            self.wfile.flush()
+            return
         with torch.inference_mode():
             ids = model.generate(**inputs, max_new_tokens=12, do_sample=False)
         answer = tokenizer.decode(ids[0,inputs["input_ids"].shape[1]:], skip_special_tokens=True)
@@ -80,13 +100,16 @@ def main():
                                           json={"project":"验收","model":"l1"})
                     session.raise_for_status()
                     route = "/api/sessions/"+session.json()["id"]
-                    turn = client.post(route+"/turns", headers=auth,
+                    turn = client.post(route+"/turns", headers={**auth, "Accept":"application/x-ndjson"},
                                        json={"content":"我的代号是什么？请只输出代号。"})
                     turn.raise_for_status()
-                    recalled = turn.json()["content"].strip()
+                    events = [json.loads(line) for line in turn.content.splitlines()]
+                    assert events[-1] == {"type":"done","omitted_history_turns":0}, events
+                    assert all(row["type"] == "delta" for row in events[:-1])
+                    recalled = "".join(row["text"] for row in events[:-1])
                     assert "琥珀" in recalled, recalled
-                    print("L1 从项目记忆回答",repr(recalled))
-                    assert client.get(route,headers=auth).json()["messages"][-1]["content"] == turn.json()["content"]
+                    print("L1 从项目记忆流式回答",repr(recalled),"增量数",len(events)-1)
+                    assert client.get(route,headers=auth).json()["messages"][-1]["content"] == recalled
                     for _ in range(100):
                         if client.get("/api/status", headers=auth).json()["model"] is None:
                             break
