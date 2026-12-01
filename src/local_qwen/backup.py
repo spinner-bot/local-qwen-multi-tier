@@ -28,8 +28,9 @@ def check_database(path):
 
 
 def has_device_table(db):
-    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='device_tokens' COLLATE NOCASE"
-                      ).fetchone() is not None
+    row = db.execute("""SELECT 1 FROM sqlite_master
+                        WHERE type='table' AND name='device_tokens' COLLATE NOCASE""").fetchone()
+    return row is not None
 
 
 def account_ids(path):
