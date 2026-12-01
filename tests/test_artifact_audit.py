@@ -72,6 +72,12 @@ class OfflineAuditTests(unittest.TestCase):
                 self.assertEqual(item["status"], "mismatch")
                 self.assertNotEqual(item["actual"], item["expected"])
 
+    def test_zero_byte_required_config_with_matching_baseline_is_invalid(self):
+        self.install("tokenizer.json", b"", git=True)
+        result = self.report()
+        self.assertFalse(result["verified"])
+        self.assertEqual(self.item(result, "tokenizer.json")["status"], "invalid")
+
     def test_zero_byte_shard_with_matching_baseline_and_absent_shard(self):
         self.install(self.shard, b"")
         self.assertEqual(self.item(self.report(), self.shard)["status"], "invalid")

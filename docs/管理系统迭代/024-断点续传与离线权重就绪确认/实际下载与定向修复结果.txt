@@ -1,0 +1,23 @@
+[2026-12-02 03:44:34] 检查 l1
+l1 开始或继续下载 fixture/qwen 到 /tmp/tmpsdj8ybew/weights
+✓ Downloaded
+  path: /tmp/tmpsdj8ybew/weights
+摘要核验读取 16460 字节，索引分片 2 个
+l1 下载内容已核对，本地就绪
+[2026-12-02 03:44:34] 所选层级均已就绪
+真实 hf 从仅回环镜像取得 6 个文件，仓库中的同名标记已排除。
+[2026-12-02 03:44:34] 检查 l1
+part-1.safetensors mismatch
+摘要核验读取 16460 字节，索引分片 2 个
+l1 开始或继续下载 fixture/qwen 到 /tmp/tmpsdj8ybew/weights
+✓ Downloaded
+  path: /tmp/tmpsdj8ybew/weights
+part-1.safetensors mismatch
+摘要核验读取 16460 字节，索引分片 2 个
+l1 在同一版本重取摘要不符的文件：part-1.safetensors
+✓ Downloaded
+  path: /tmp/tmpsdj8ybew/weights/part-1.safetensors
+摘要核验读取 16460 字节，索引分片 2 个
+l1 下载内容已核对，本地就绪
+[2026-12-02 03:44:35] 所选层级均已就绪
+等长损坏并保留原 mtime 后，真实 hf 仅重传一个 8192 字节的受损分片。仍在同一下载版本。

@@ -8,6 +8,8 @@ from pathlib import Path
 
 from .config import MODEL_REGISTRY
 
+REQUIRED_CONFIGS = ("config.json", "tokenizer_config.json", "tokenizer.json")
+
 
 def indexed_shards(index: dict) -> list[str]:
     weights = index["weight_map"]
@@ -44,9 +46,12 @@ def verify_model_dir(model_dir: Path) -> list[str]:
         candidate = model_dir / shard
         if not candidate.is_file() or candidate.stat().st_size == 0:
             errors.append(f"权重分片缺失或为空：{shard}")
-    for required in ("config.json", "tokenizer_config.json"):
-        if not (model_dir / required).is_file():
+    for required in REQUIRED_CONFIGS:
+        path = model_dir / required
+        if not path.is_file():
             errors.append(f"缺少文件：{required}")
+        elif not path.stat().st_size:
+            errors.append(f"配置文件为空：{required}")
     return errors
 
 

@@ -16,6 +16,7 @@ class ModelArtifactTests(unittest.TestCase):
         (self.model_dir / ".download_complete").touch()
         (self.model_dir / "config.json").write_text("{}", encoding="utf-8")
         (self.model_dir / "tokenizer_config.json").write_text("{}", encoding="utf-8")
+        (self.model_dir / "tokenizer.json").write_text("{}", encoding="utf-8")
         index = {"weight_map": {"layer.weight": "model-00001.safetensors"}}
         (self.model_dir / "model.safetensors.index.json").write_text(json.dumps(index), encoding="utf-8")
         (self.model_dir / "model-00001.safetensors").write_bytes(b"weights")
@@ -25,6 +26,11 @@ class ModelArtifactTests(unittest.TestCase):
 
     def test_complete_model_directory_passes(self):
         self.assertEqual(verify_model_dir(self.model_dir), [])
+
+    def test_missing_tokenizer_and_empty_configuration_are_not_ready(self):
+        (self.model_dir / "tokenizer.json").unlink()
+        (self.model_dir / "config.json").write_bytes(b"")
+        self.assertEqual(verify_model_dir(self.model_dir), ["配置文件为空：config.json", "缺少文件：tokenizer.json"])
 
     def test_missing_marker_fails(self):
         (self.model_dir / ".download_complete").unlink()

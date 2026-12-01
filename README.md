@@ -186,6 +186,8 @@ scripts/llm-chat l2 --prompt '你好'     # 单轮对话
 scripts/chat l2 --session <会话ID>      # 连接已运行的 API 并继续会话
 scripts/chat --list-sessions            # 查看本地会话
 scripts/chat --list-memories            # 查看显式保存的记忆
+scripts/download-models l2              # 提前准备指定层级，支持断点续传
+scripts/download-models --deep l2       # 逐文件检查已有 L2，需要时从下载源修复
 scripts/verify-models                   # 快速检查计划内权重标记、索引和分片是否齐备
 scripts/verify-models --deep l2         # 离线按下载摘要核对 L2 的每个分片
 nice -n 10 ionice -c3 scripts/verify-models --deep --all --json > weights-audit.json
@@ -195,7 +197,9 @@ scripts/test                            # 运行本地逻辑测试
 scripts/test --live l2                  # 另对已运行的 L2 API 做推理冒烟测试
 ```
 
-维护时可用 `--deep --all` 顺序读完六套已下载权重（包括 L3Q），同时核对权重索引、分词器和推理配置。终端会显示逐分片进度。重定向日志时可加 `--progress` 保留这些行。`--json` 将逐文件报告写到标准输出，进度走标准错误。退出码 0 表示全部核对成功，1 表示有文件缺失、摘要不同或无法核验，2 表示参数有误。基线来自模型目录里的 `.cache/huggingface/download/*.metadata`，迁移权重时需一起保留。网关查询和按需启动继续使用快速检查。[六层实测](docs/管理系统迭代/020-已下载权重的离线逐字节核验/)
+`scripts/download-models` 默认按 `DOWNLOAD_ORDER` 准备五个常用层级。可指定一个或多个层级，也可用 `--all` 包含可选的 L3Q。已有就绪标记时默认做本地快速检查。若只丢失标记，保留 `.cache/huggingface/download` 就能离线核对并恢复。带 `--deep` 时，准备程序也会逐字节核对已标记的目录。若发现缺件或摘要不符，准备程序会尝试下载修复。有有效的索引下载记录时，会沿用记录中的版本。重复执行可续传，两个终端同时准备同一目录会共用同一份结果。全部就绪退出 0，有失败退出 1，参数有误退出 2。
+
+仅需检查时使用 `scripts/verify-models`。维护时可用 `--deep --all` 顺序读完六套已下载权重（包括 L3Q），同时核对权重索引、分词器和推理配置。终端会显示逐分片进度。重定向日志时可加 `--progress` 保留这些行。`--json` 将逐文件报告写到标准输出，进度走标准错误。退出码 0 表示全部核对成功，1 表示有文件缺失、摘要不同或无法核验，2 表示参数有误。基线来自模型目录里的 `.cache/huggingface/download/*.metadata`，迁移权重时需一起保留。网关查询和按需启动继续使用快速检查。[六层实测](docs/管理系统迭代/020-已下载权重的离线逐字节核验/)
 
 交互中可用 `/remember 键: 内容` 添加记忆、`/forget 键` 删除记忆、`/memories` 查看记忆、`/clear` 清除当前会话历史。记忆不会自动从对话中提取。会话和记忆保存在 `/data/Users/zrh/run/llm/chat.sqlite3`，仅本机使用；数据库文件权限为 600。停止模型服务不会删除这些记录。
 
@@ -244,7 +248,7 @@ l3 → l2 → l1
 /data/Users/zrh/.envs/bin/micromamba create -p /data/Users/zrh/.envs/envs/vllm python=3.11 -y
 /data/Users/zrh/.envs/envs/vllm/bin/pip install vllm "huggingface_hub[cli]"
 
-# 预先下载并校验计划内权重（可断点续传，不占 GPU）
+# 提前准备权重，下载后核对内容再写入就绪标记（可断点续传，不占 GPU）
 scripts/download-models
 
 # 确认服务全部停止；需要时再单独启动目标层级
