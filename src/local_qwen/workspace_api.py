@@ -1,7 +1,8 @@
+import hashlib
 import json
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field, StringConstraints
 
 from .protocol import Completion
@@ -67,8 +68,17 @@ def workspace_router(accounts, identity, forward, tiers):
             raise HTTPException(404, "会话不存在")
 
     @router.post("/sessions/{sid}/turns")
-    async def turn(sid: str, body: Turn, user=Depends(identity), store=Depends(space)):
+    async def turn(sid: str, body: Turn, user=Depends(identity), store=Depends(space),
+                   request_key: str = Header("", alias="Idempotency-Key", max_length=96,
+                                             pattern=r"^[A-Za-z0-9._-]*$")):
         session = find(store, sid)
+        fingerprint = hashlib.sha256(body.model_dump_json().encode()).hexdigest()
+        if request_key:
+            receipt = store.receipt(sid, request_key)
+            if receipt:
+                if receipt["fingerprint"] != fingerprint:
+                    raise HTTPException(409, "相同请求键已经用于其他内容")
+                return {"role":"assistant", "content":receipt["content"]}
         key = user.id, sid
         if key in writing:
             raise HTTPException(409, "此对话正在生成")
@@ -90,7 +100,8 @@ def workspace_router(accounts, identity, forward, tiers):
                     raise ValueError("empty")
             except (ValueError, TypeError, KeyError, IndexError):
                 raise HTTPException(502, "模型返回了空白或无效回答")
-            store.append_turn(sid, body.content, answer)
+            store.append_turn(sid, body.content, answer, request_key=request_key,
+                              fingerprint=fingerprint)
             return {"role":"assistant","content":answer}
         finally:
             writing.discard(key)

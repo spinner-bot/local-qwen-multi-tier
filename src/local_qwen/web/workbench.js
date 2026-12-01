@@ -1,6 +1,6 @@
 "use strict";
 const el = id => document.getElementById(id);
-const state = {token:"", session:null, sessions:[], busy:false, abort:null, timer:null};
+const state = {token:"", session:null, sessions:[], busy:false, abort:null, timer:null, retry:null};
 let noticeTimer;
 
 function notice(message) {
@@ -11,7 +11,7 @@ function notice(message) {
 }
 function logout() {
   clearInterval(state.timer);
-  Object.assign(state, {token:"", session:null, sessions:[]});
+  Object.assign(state, {token:"", session:null, sessions:[], retry:null});
   el("workspace").hidden = el("logout").hidden = true;
   el("login").hidden = false;
   el("runtime").textContent = "";
@@ -23,9 +23,9 @@ function logout() {
   el("scope").replaceChildren(new Option("个人", ""));
   el("token").focus();
 }
-async function api(path, method="GET", data, signal) {
+async function api(path, method="GET", data, signal, headers={}) {
   const response = await fetch(path, {method, signal, cache:"no-store",
-    headers:{Authorization:"Bearer "+state.token, "Content-Type":"application/json"},
+    headers:{Authorization:"Bearer "+state.token, "Content-Type":"application/json", ...headers},
     body:data === undefined ? undefined : JSON.stringify(data)});
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
@@ -166,7 +166,12 @@ form("compose",async () => {
   state.abort=new AbortController();
   el("cancel").hidden=false; el("pending").textContent="正在等待模型回答…";
   try {
-    await api("/api/sessions/"+id+"/turns","POST",{content},state.abort.signal);
+    if (!state.retry || state.retry.id!==id || state.retry.content!==content) {
+      state.retry={id,content,key:crypto.randomUUID()};
+    }
+    await api("/api/sessions/"+id+"/turns","POST",{content},state.abort.signal,
+              {"Idempotency-Key":state.retry.key});
+    state.retry=null;
     await list(); await openSession(id);
   } finally {
     state.abort=null; el("cancel").hidden=true; el("pending").textContent="";
