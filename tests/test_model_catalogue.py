@@ -39,6 +39,30 @@ esac
                 self.assertEqual(capacity(counts, tp), expected)
         self.assertEqual(capacity(await inspect_groups([(), ()]), 1), "insufficient")
 
+    async def test_unresponsive_gpu_query_times_out_and_releases_probe(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pidfile = root / "pid"
+            fake = root / "nvidia-smi"
+            fake.write_text("#!/bin/sh\necho $ > \"$GPU_PROBE_PID\"\nexec sleep 60\n")
+            fake.chmod(0o700)
+            env = {"PATH": tmp + ":" + os.environ["PATH"], "GPU_PROBE_PID": str(pidfile),
+                   "QWEN_GPU_LEASE_DIR": tmp}
+            with patch.dict(os.environ, env):
+                result = await asyncio.wait_for(inspect_groups([("0",)]), 9)
+            self.assertEqual(result, [(0, 1)])
+            pid = int(pidfile.read_text())
+            stat = Path(f"/proc/{pid}/stat")
+            for _ in range(100):
+                try:
+                    if stat.read_text().split()[2] == "Z":
+                        break
+                except FileNotFoundError:
+                    break
+                await asyncio.sleep(.01)
+            else:
+                self.fail("GPU 查询在超时后仍占用进程")
+
     async def test_concurrent_readers_share_probe_and_expiry_rechecks(self):
         tier = get_tier("l1")
         catalogue = ModelCatalogue()
