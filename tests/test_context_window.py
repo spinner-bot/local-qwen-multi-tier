@@ -46,9 +46,12 @@ class ContextWindowTests(unittest.TestCase):
             engine = FakeBackend()
             with TestClient(create_app(accounts,engine,transport=httpx.MockTransport(backend))) as c:
                 route = "/api/sessions/"+sid+"/turns"
-                answer = c.post(route,headers=headers,json={"content":"new"})
+                once = {**headers,"Idempotency-Key":"window-test"}
+                answer = c.post(route,headers=once,json={"content":"new"})
                 self.assertEqual(answer.status_code,200)
                 self.assertEqual(answer.json()["omitted_history_turns"],6)
+                replay = c.post(route,headers=once,json={"content":"new"})
+                self.assertEqual(replay.json(),answer.json())
                 self.assertEqual([len(rows) for rows in attempts],[18,10,6])
                 self.assertEqual([row["content"] for row in attempts[-1][1:]],["q6","a6","q7","a7","new"])
                 self.assertTrue(all("north" in rows[0]["content"] for rows in attempts))
