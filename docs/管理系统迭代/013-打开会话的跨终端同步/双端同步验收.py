@@ -45,6 +45,10 @@ def verify(tab, accounts, token, url):
     reads = tab.js("performance.getEntriesByType('resource').map(e=>new URL(e.name)).filter(u=>u.pathname==="
                    +json.dumps("/api/sessions/"+sid)+" && u.searchParams.has('after')).length")
     assert reads == 1, reads
+    cli = [REPO_ROOT/"scripts/qwen-remote", "--url", url]
+    head = json.loads(subprocess.check_output([*cli, "--json", "status", "--session", sid], env=env))["session"]
+    assert head["id"] == sid and head["latest_id"] == tab.js("state.lastMessage")
+    assert "最新消息" in subprocess.check_output([*cli, "status", "--session", sid], env=env, text=True)
     print(f"真实终端首轮提交后，前台浏览器在 {elapsed:.2f} 秒内自动显示；草稿保留，空闲复查未重读历史")
 
     tab.js("clearTimeout(state.timer)")
@@ -67,7 +71,7 @@ def verify(tab, accounts, token, url):
     assert tab.js("el('messages').querySelectorAll('[data-provisional]').length===2")
     evaluate(tab, "refreshStatus()")
     assert len(rendered()) == 8 and rendered()[-2:] == ["确认后同步中断","观测记录已整理。"]
-    assert not tab.js("el('messages').querySelector('[data-provisional]')!==null")
+    assert tab.js("el('messages').querySelector('[data-provisional]')===null")
     print("本机与远端交错提交保持数据库顺序，成功回答后的增量读取失败也能恢复，重复轮询没有重复消息")
 
     tab.js("clearTimeout(state.timer)")
