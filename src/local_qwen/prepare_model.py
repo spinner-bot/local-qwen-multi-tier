@@ -25,10 +25,9 @@ def inspect_snapshot(directory):
 def prepare(args, directory_fd):
     directory = args.directory
     marker = directory / ".download_complete"
-    if marker.is_file() and not args.deep:
-        if not verify_model_dir(directory) and (directory / "tokenizer.json").is_file():
-            print(f"{args.tier} 本地就绪（快速检查）", flush=True)
-            return True
+    if marker.is_file() and not args.deep and not verify_model_dir(directory):
+        print(f"{args.tier} 本地就绪（快速检查）", flush=True)
+        return True
 
     # An interrupted preparation can leave a complete snapshot without its marker.
     metadata = directory / ".cache" / "huggingface" / "download" / (INDEX + ".metadata")
