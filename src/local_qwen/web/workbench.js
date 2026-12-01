@@ -963,6 +963,8 @@ form("compose",async () => {
   try {
     if (!state.retry || state.retry.id!==id || state.retry.content!==content || state.retry.maxTokens!==maxTokens) {
       state.retry={id,content,maxTokens,key:crypto.randomUUID()};
+    } else {
+      notice("");
     }
     const response = await request("/api/sessions/"+id+"/turns","POST",{content,max_tokens:maxTokens},state.abort.signal,
                 {"Accept":"application/x-ndjson", "Idempotency-Key":state.retry.key});
