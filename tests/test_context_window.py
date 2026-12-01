@@ -50,6 +50,7 @@ class ContextWindowTests(unittest.TestCase):
                 answer = c.post(route,headers=once,json={"content":"new"})
                 self.assertEqual(answer.status_code,200)
                 self.assertEqual(answer.json()["omitted_history_turns"],6)
+                self.assertEqual(answer.json()["history_context"], {"total_turns":8, "included_turns":2})
                 replay = c.post(route,headers=once,json={"content":"new"})
                 self.assertEqual(replay.json(),answer.json())
                 self.assertEqual([len(rows) for rows in attempts],[18,10,6])
@@ -72,3 +73,47 @@ class ContextWindowTests(unittest.TestCase):
                 self.assertEqual(len(attempts[-1]),2)
                 self.assertLessEqual(len(attempts),6)
                 self.assertEqual(len(store.history(sid)),18)
+
+    def test_first_turn_twentieth_boundary_and_receipt_survive_later_appends(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            accounts = Accounts(Path(tmp))
+            token = accounts.issue("owner")
+            peer = accounts.issue("peer")
+            store = accounts.workspace(accounts.lookup(token))
+            calls = []
+            def model(request):
+                rows = json.loads(request.content)["messages"]
+                calls.append(rows)
+                self.assertTrue(all(set(row) == {"role","content"} for row in rows))
+                return httpx.Response(200, json={"choices":[{"message":{"content":"正常回答"}}]})
+            with TestClient(create_app(accounts,FakeBackend(),transport=httpx.MockTransport(model))) as api:
+                api.headers["Authorization"] = "Bearer " + token
+                for total in (0, 19, 20, 21, 52):
+                    with self.subTest(total=total):
+                        sid = store.create_session("l1")
+                        for i in range(total):
+                            store.append_turn(sid, f"问题{i}", f"回答{i}")
+                        route = "/api/sessions/" + sid
+                        expected = {"total_turns":total, "included_turns":min(total,20)}
+                        request_key = {"Idempotency-Key":"fixed"}
+                        payload = {"content":"查询"}
+                        response = api.post(route+"/turns", headers=request_key, json=payload)
+                        self.assertEqual(response.json()["history_context"], expected)
+                        self.assertEqual(response.json()["omitted_history_turns"], 0)
+                        self.assertEqual([r["content"] for r in calls[-1][1:-1:2]],
+                                         [f"问题{i}" for i in range(max(total-20,0),total)])
+                        store.append_turn(sid,"外部新增","已提交")
+                        count = len(calls)
+                        replay = api.post(route+"/turns", headers={**request_key,"Accept":"application/x-ndjson"}, json=payload)
+                        done = json.loads(replay.content.splitlines()[-1])
+                        self.assertEqual((done["type"], done["history_context"]), ("done", expected))
+                        self.assertEqual(len(calls), count)
+                        inherited = api.post(route+"/fork", json={"model":"l2"}).json()["id"]
+                        for path in (route, "/api/sessions/"+inherited):
+                            detail = api.get(path+"/history?limit=4").json()["messages"]
+                            self.assertEqual(detail[1]["history_context"], expected)
+                            self.assertTrue(all("history_context" not in r for r in [detail[0],*detail[2:]]))
+                            exported = api.get(path+"/export?format=json").json()["messages"]
+                            self.assertEqual(exported[-4:], detail)
+                            self.assertEqual("带入历史" in api.get(path+"/export").text, total > 20)
+                            self.assertEqual(api.get(path, headers={"Authorization":"Bearer "+peer}).status_code,404)
