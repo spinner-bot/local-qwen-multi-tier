@@ -50,11 +50,13 @@ def main():
             if expected_status is not None:
                 model, = json.loads(result.stdout)["models"]
                 item, = [f for f in model["files"] if f["name"] == shard]
+                if "l1 [1/1] " + shard not in result.stderr:
+                    raise RuntimeError("缺少逐分片的标准错误进度")
                 if item["status"] != expected_status or model["verified"] != (code == 0):
                     raise RuntimeError((item, model["verified"]))
             print("verify-models", *flags, "exit", code, *([expected_status] if expected_status else []))
 
-        deep = ["--deep", "--all", "--json"]
+        deep = ["--deep", "--all", "--json", "--progress"]
         run(deep, 0, "verified")
         with (weights / shard).open("r+b") as handle:
             handle.seek(len(contents[shard]) // 2)
