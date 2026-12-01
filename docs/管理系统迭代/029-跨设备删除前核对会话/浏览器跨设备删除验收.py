@@ -29,11 +29,13 @@ def verify(tab, accounts, token, url):
     tab.js("""el('prompt').value='下一班次的提问';el('max-tokens').value='512';
               el('key').value='未保存的记忆名';el('value').value='未保存的记忆值';el('remove').click()""")
     old = tab.js("({...deleteReview})")
+    summary = tab.js("el('delete-summary').textContent")
+    assert "观测记录已整理。" in summary
     added = cli("chat","--session",sid,"--prompt","桌面新增交接","--no-stream")
     assert added["content"]=="终端回答已保存。"
     cli("rename",sid,"桌面刚核对的标题")
     tab.wait("el('title').textContent==='桌面刚核对的标题' && el('delete-dialog').open")
-    assert tab.js("({...deleteReview})")==old
+    assert tab.js("({...deleteReview})")==old and tab.js("el('delete-summary').textContent")==summary
     tab.submit("delete-session",{})
     tab.wait("!el('delete-dialog').open && !el('delete-change').hidden && !state.busy")
     assert tab.js("el('messages').textContent.includes('桌面新增交接') && el('title').textContent==='桌面刚核对的标题'")
