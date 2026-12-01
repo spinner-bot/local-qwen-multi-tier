@@ -1,0 +1,6 @@
+已恢复两个没有会话的项目，各有一条记忆。
+会话项目目录 GET /api/projects []
+默认个人记忆 GET /api/memories []
+GET /api/memory-scopes HTTP 404
+已知精确名称时，按项目甲查询可见 1 条。
+qwen-remote memory-scopes --help 退出码 2
