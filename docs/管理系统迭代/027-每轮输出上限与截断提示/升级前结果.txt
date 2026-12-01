@@ -1,0 +1,4 @@
+application/json {"role":"assistant","content":"甲","omitted_history_turns":0}
+application/x-ndjson {"type": "delta", "text": "甲"}
+{"type": "done", "omitted_history_turns": 0}
+对应两条助手历史均缺少结束原因。
