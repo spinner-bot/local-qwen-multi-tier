@@ -30,6 +30,8 @@ scripts/qwen-manager serve
 ```bash
 scripts/qwen-remote models
 scripts/qwen-remote models --details
+scripts/qwen-remote check l1 l3q
+scripts/qwen-remote --json check --all > model-check.json
 scripts/qwen-remote status
 scripts/qwen-remote status --session <会话ID>
 scripts/qwen-remote chat --model l2 --project 研发
@@ -42,6 +44,10 @@ scripts/qwen-remote --json memories --project 研发
 ```
 
 程序使用个人令牌请求 `GET /api/models` 可获得同一份详情。返回中的 `sampled_at` 是 GPU 观测时间（UTC），`data` 仅包含本账号获准的层级。`weights` 为 `ready`、`incomplete` 或 `unknown`，`gpu_capacity` 为 `enough`、`insufficient` 或 `unknown`，`runtime` 为 `standby`、`loading` 或 `warm`。已加载的模型可以复用当前实例，切换模型时也可能释放原实例占用的卡。
+
+`check` 会依次通过网关执行普通算术问答和多轮流式回忆，可能触发冷启动或模型切换。它使用当前账号的权限，不写入会话和记忆。未点名层级时需显式使用 `--all`。`models --details` 可单独查看启动条件。
+
+报告按层级保存实际回答、请求编号、端到端毫秒数及流式首段正文到达时间。普通请求的耗时可能含排队和冷启动。所有指定层级均完成两项检查时退出码为 0。若仅含通过和资源待测且至少一个待测，退出码为 3。有模型启动失败、回答不符或流提前中断时退出码为 1。程序可从 503 的 `insufficient_gpus` 和 429 的 `queue_full` 识别待测原因。
 
 工作台等待首段回答时，会显示本次请求的排队序号或模型加载状态。在另一终端使用同一账号运行 `scripts/qwen-remote status` 也能查看进度。API 的 `GET /api/status` 保留全站活动数和等待数，`requests` 仅列出当前账号的在途请求。
 
