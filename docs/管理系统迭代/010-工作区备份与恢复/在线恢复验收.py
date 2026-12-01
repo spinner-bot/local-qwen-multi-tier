@@ -72,6 +72,9 @@ def main():
             before = live.post(route+"/turns", headers=key, json=prompt)
             before.raise_for_status()
             assert "琥珀" in before.json()["content"]
+            original = live.get(route+"/export?format=json")
+            original.raise_for_status()
+            assert original.json()["messages"][-1]["content"] == before.json()["content"]
             assert command(env, "backup", archive) == str(archive)
             assert live.get(route).is_success
             live.put("/api/memories", json={"project":"迁移", "key":"用户代号", "value":"备份后的值"}).raise_for_status()
@@ -82,7 +85,12 @@ def main():
         with gateway(env) as recovered:
             recovered.headers["Authorization"] = "Bearer " + old
             assert recovered.get(route).status_code == 401
+            assert recovered.get(route+"/export?format=json").status_code == 401
             recovered.headers["Authorization"] = "Bearer " + command(env, "rotate", "验收")
+            transcript = recovered.get(route+"/export?format=json")
+            transcript.raise_for_status()
+            assert transcript.content == original.content
+            print("恢复后导出的真实 L1 会话与备份前逐字节相同，旧令牌无法下载")
             assert recovered.get("/api/status").json()["user_limit"] == 2
             assert [m["id"] for m in recovered.get("/v1/models").json()["data"]] == ["l1"]
             restored_note = recovered.get("/api/memories", params={"project":"迁移"}).json()[0]
