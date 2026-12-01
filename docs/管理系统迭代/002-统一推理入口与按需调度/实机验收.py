@@ -32,7 +32,7 @@ class AnswerStream(TextStreamer):
         self.output = output
     def on_finalized_text(self, text, stream_end=False):
         if text:
-            chunk = {"choices":[{"delta":{"content":text},"finish_reason":None}]}
+            chunk = {"model":tier, "choices":[{"delta":{"content":text},"finish_reason":None}]}
             self.output.write(("data: " + json.dumps(chunk, ensure_ascii=False) + "\n\n").encode())
             self.output.flush()
 
@@ -56,13 +56,14 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             with torch.inference_mode():
                 model.generate(**inputs, max_new_tokens=12, do_sample=False, streamer=AnswerStream(self.wfile))
-            self.wfile.write(b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+            finished = {"model":tier, "choices":[{"delta":{},"finish_reason":"stop"}]}
+            self.wfile.write(("data: " + json.dumps(finished) + "\n\ndata: [DONE]\n\n").encode())
             self.wfile.flush()
             return
         with torch.inference_mode():
             ids = model.generate(**inputs, max_new_tokens=12, do_sample=False)
         answer = tokenizer.decode(ids[0,inputs["input_ids"].shape[1]:], skip_special_tokens=True)
-        self.reply({"choices":[{"message":{"role":"assistant","content":answer}}]})
+        self.reply({"model":tier, "choices":[{"message":{"role":"assistant","content":answer},"finish_reason":"stop"}]})
 HTTPServer(("127.0.0.1",port),Handler).serve_forever()
 '''
 
