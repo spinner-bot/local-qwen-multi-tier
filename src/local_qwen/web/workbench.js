@@ -5,6 +5,7 @@ let noticeTimer;
 let memoryBase = null;
 let forkAttempt = null;
 let renameBase = null;
+let titleSearchDirty = false;
 let modelCatalogue = null;
 let statusSequence = 0;
 let appliedStatus = 0;
@@ -31,6 +32,7 @@ function logout() {
   el("open-rename").hidden = el("open-fork").hidden = el("export-menu").hidden = true;
   modelCatalogue = null;
   withdrawing.clear();
+  titleSearchDirty = false;
   appliedStatus = ++statusSequence;
   renderRequests([]);
   el("queue-panel").open = false;
@@ -209,6 +211,7 @@ function readSessions(query, offset, limit) {
 }
 async function list(append=false, query=state.query) {
   const rows = await readSessions(query, append ? state.sessions.length : 0, 30);
+  if (!append) titleSearchDirty = false;
   state.query = el("query").value = query;
   state.sessions = append ? state.sessions.concat(rows) : rows;
   renderSessions();
@@ -327,8 +330,12 @@ async function reflectTitle(id, epoch, title) {
   const listed = state.sessions.find(row => row.id === id);
   if (listed) listed.title = title;
   renderSessions();
-  const query = state.query;
-  if (!query) return;
+  titleSearchDirty = !!state.query;
+  await refreshTitleSearch(id, epoch);
+}
+async function refreshTitleSearch(id, epoch) {
+  if (!titleSearchDirty || !state.query) return;
+  const query = state.query, title = state.session.title;
   // A title-only hit may have entered or left the current search.
   const count = Math.max(30, state.sessions.length);
   const rows = [];
@@ -339,6 +346,7 @@ async function reflectTitle(id, epoch, title) {
     rows.push(...page);
     if (page.length < limit) break;
   }
+  titleSearchDirty = false;
   state.sessions = rows.slice(0,count);
   el("more").hidden = rows.length <= count;
   el("no-matches").hidden = state.sessions.length > 0;
@@ -355,8 +363,10 @@ async function followSession(id, epoch, head) {
   }
   if (state.session.title !== head.title) {
     await reflectTitle(id, epoch, head.title);
-    if (!ownsView(id, epoch)) return;
+  } else if (titleSearchDirty) {
+    await refreshTitleSearch(id, epoch);
   }
+  if (!ownsView(id, epoch)) return;
   if (head.latest_id < state.lastMessage) {
     const page = await historyData(id);
     if (ownsView(id, epoch)) showHistory(page);
