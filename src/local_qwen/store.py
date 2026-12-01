@@ -42,10 +42,16 @@ def session_head(path: Path, session_id: str) -> dict | None:
         return read_session_head(db, session_id)
 
 
-def recent_messages(db, session_id, limit):
-    rows = db.execute("SELECT role, content FROM messages WHERE session_id=? ORDER BY id DESC LIMIT ?",
-                      (session_id, limit)).fetchall()
-    return [dict(row) for row in reversed(rows)]
+def recent_messages(db, session_id, limit, max_chars=None):
+    if max_chars is None:
+        rows = db.execute("SELECT role,content FROM messages WHERE session_id=? ORDER BY id DESC LIMIT ?",
+                          (session_id, limit))
+    else:
+        # SQLite can read the BLOB byte length without materializing a very large TEXT field.
+        rows = db.execute("""SELECT role,CASE WHEN length(CAST(content AS BLOB)) <= ? THEN content END AS content
+                             FROM messages WHERE session_id=? ORDER BY id DESC LIMIT ?""",
+                          (4 * max_chars, session_id, limit))
+    return [dict(row) for row in reversed(rows.fetchall())]
 
 
 def public_message(row):
@@ -303,14 +309,20 @@ class ConversationStore:
         with self._connect() as db:
             return recent_messages(db, session_id, limit)
 
-    def history_for_turn(self, session_id: str):
-        """Read the last 20 committed pairs and their total from a single snapshot."""
+    def history_for_turn(self, session_id: str, max_chars=None):
+        """Read the newest representable suffix and the total from a single snapshot."""
         with self._connect() as db:
             db.execute("BEGIN")
-            rows = recent_messages(db, session_id, 40)
+            rows = recent_messages(db, session_id, 40, max_chars)
             count = len(rows)
             if count == 40:
                 count = db.execute("SELECT COUNT(*) FROM messages WHERE session_id=?", (session_id,)).fetchone()[0]
+        if max_chars is not None:
+            for index in range(len(rows) - 1, -1, -1):
+                content = rows[index]["content"]
+                if content is None or len(content) > max_chars:
+                    rows = rows[(index // 2 + 1) * 2:]
+                    break
         return rows, count // 2
 
     def messages_after(self, session_id: str, after: int, limit: int) -> list[dict]:
