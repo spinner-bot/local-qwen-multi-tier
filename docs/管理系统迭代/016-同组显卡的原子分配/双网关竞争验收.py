@@ -1,6 +1,5 @@
 """Synchronize two production gateways at the allocator lock and inspect their actual leases."""
 import fcntl
-import json
 import os
 import runpy
 import shutil
