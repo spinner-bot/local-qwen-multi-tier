@@ -387,7 +387,7 @@ async function followSession(id, epoch, head) {
     state.sessions = state.sessions.filter(row => row.id !== id);
     renderSessions();
     el("no-matches").hidden = !state.query || state.sessions.length > 0;
-    notice("此会话已在其他终端删除。");
+    notice("此会话已删除。");
     return;
   }
   if (state.session.title !== head.title) {
