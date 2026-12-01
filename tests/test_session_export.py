@@ -5,11 +5,13 @@ import json
 import os
 import runpy
 import sqlite3
+import subprocess
 import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from email.message import Message
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -135,13 +137,42 @@ class ExportFileTests(unittest.TestCase):
         self.assertEqual(self.target.read_bytes(), b"existing")
 
     def test_proxy_chunked_download_without_content_length(self):
-        source = self.source(b'{"v":1}', 7)
-        del source.headers["Content-Length"]
-        source.chunked = True
-        api = Mock()
-        api.open.return_value = source
-        self.export(api, self.args)
-        self.assertEqual(self.target.read_bytes(), b'{"v":1}')
+        class Proxy(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                self.wfile.write(b'7\r\n{"v":1}\r\n')
+                if "/complete/" in self.path:
+                    self.wfile.write(b"0\r\n\r\n")
+                self.close_connection = True
+
+            def log_message(self, *args):
+                pass
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Proxy) as server:
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                for name in ("complete", "truncated"):
+                    dest = self.root / (name + ".json")
+                    cli = [REPO_ROOT/"scripts/qwen-remote", "--url", f"http://127.0.0.1:{server.server_port}",
+                           "--json", "export", name, "--output", dest]
+                    result = subprocess.run(cli, env={**os.environ,"QWEN_MANAGER_TOKEN":"test"}, timeout=5,
+                                            capture_output=True, text=True)
+                    if name == "complete":
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(dest.read_bytes(), b'{"v":1}')
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertFalse(dest.exists())
+                self.assertEqual(len(list(self.root.iterdir())), 1)
+            finally:
+                server.shutdown()
+                worker.join(3)
 
     def test_racing_downloads_publish_one_private_complete_file(self):
         start = threading.Barrier(2)
