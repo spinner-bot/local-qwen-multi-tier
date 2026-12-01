@@ -124,6 +124,7 @@ function renderRequests(requests) {
 async function withdrawRequest(id, control) {
   if (withdrawing.has(id)) return;
   const token = state.token;
+  const hadFocus = document.activeElement === control;
   withdrawing.add(id);
   control.disabled = true;
   control.textContent = "正在撤回…";
@@ -139,6 +140,10 @@ async function withdrawRequest(id, control) {
     }
     withdrawing.delete(id);
     if (control.isConnected) { control.disabled = false; control.textContent = "撤回排队"; }
+    if (hadFocus && token === state.token && document.activeElement === document.body && el("queue-panel").open) {
+      const next = control.isConnected && !control.hidden ? control : el("queue-panel").querySelector("summary");
+      next.focus({preventScroll:true});
+    }
   }
 }
 el("queue-panel").ontoggle = () => {
