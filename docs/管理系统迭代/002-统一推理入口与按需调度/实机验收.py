@@ -51,6 +51,9 @@ class Handler(BaseHTTPRequestHandler):
         self.reply({"data":[{"id":tier}]})
     def do_POST(self):
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if trace := os.environ.get("QWEN_TEST_CPU_INPUT_TRACE"):
+            with open(trace, "a", encoding="utf-8") as output:
+                output.write(json.dumps({"model":tier, "message_count":len(data["messages"])})+"\n")
         prompt = tokenizer.apply_chat_template(data["messages"], tokenize=False,
             add_generation_prompt=True, enable_thinking=False)
         inputs = tokenizer(prompt, return_tensors="pt")
@@ -114,7 +117,7 @@ def main():
                                        json={"content":"我的代号是什么？请只输出代号。"})
                     turn.raise_for_status()
                     events = [json.loads(line) for line in turn.content.splitlines()]
-                    assert events[-1] == {"type":"done","omitted_history_turns":0}, events
+                    assert events[-1]["type"] == "done" and events[-1]["omitted_history_turns"] == 0, events
                     assert all(row["type"] == "delta" for row in events[:-1])
                     recalled = "".join(row["text"] for row in events[:-1])
                     assert "琥珀" in recalled, recalled
