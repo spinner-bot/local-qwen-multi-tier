@@ -34,7 +34,6 @@ for tier in "${selected[@]}"; do
 done
 if ((${#selected[@]} == 0)); then usage >&2; exit 2; fi
 
-export HF_HUB_ENABLE_HF_TRANSFER=1
 export PYTHONPATH="$SCRIPT_DIR/../src${PYTHONPATH:+:$PYTHONPATH}"
 log_dir="${LLM_RUN_DIR:-$LLM_RUN}/logs"
 mkdir -p "$log_dir"
