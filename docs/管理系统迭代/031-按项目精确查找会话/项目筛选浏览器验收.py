@@ -20,6 +20,8 @@ def verify(tab, accounts, token, url):
     for name in ("","未分项目","全部项目","测站备份","长"*80):
         sid = store.create_session("l1",name)
         store.append_turn(sid,"测站共同标题","当班原文")
+    for _ in range(30):
+        store.create_session("l1","整页")
     expected = []
     for i in range(32):
         sid = store.create_session("l1","测站")
@@ -35,6 +37,10 @@ def verify(tab, accounts, token, url):
     assert tab.js("!Array.from(el('project-filter').options).some(o=>o.text.includes('私密项目'))")
     tab.js("el('more-projects').click()")
     tab.wait("el('more-projects').hidden && !state.busy")
+    choose("整页")
+    assert tab.js("state.sessions.length===30 && el('more').hidden")
+    tab.call("Emulation.setDeviceMetricsOverride",width=820,height=900,deviceScaleFactor=1,mobile=False)
+    tab.wait("el('project-filter').getBoundingClientRect().right<=document.querySelector('aside').getBoundingClientRect().right")
     tab.call("Emulation.setDeviceMetricsOverride",width=390,height=844,deviceScaleFactor=1,mobile=True)
     tab.wait("innerWidth===390 && document.documentElement.scrollWidth<=390")
     tab.js("el('query').value='当班原文'")
