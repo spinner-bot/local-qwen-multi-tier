@@ -319,7 +319,8 @@ async function refreshUsage() {
       const coverage = row.reported_requests+"/"+row.requests+" 次有用量回执";
       return coverage+(row.reported_requests ? "\n"+measuredTokens(row) : "");
     }
-    summary.textContent = report.from_date+" 至 "+report.through_date+" UTC\n"+
+    const range = report.from_date === report.through_date ? report.from_date : report.from_date+" 至 "+report.through_date;
+    summary.textContent = range+" UTC\n"+
       (total.requests ? describe(total) : "这段时间没有已记录的推理。");
     for (const row of report.by_model) {
       const li = document.createElement("li");
