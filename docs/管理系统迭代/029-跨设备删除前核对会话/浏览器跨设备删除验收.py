@@ -31,6 +31,8 @@ def verify(tab, accounts, token, url):
     old = tab.js("({...deleteReview})")
     summary = tab.js("el('delete-summary').textContent")
     assert "观测记录已整理。" in summary
+    if capture := os.environ.get("QWEN_DELETE_DIALOG_SCREENSHOT"):
+        Path(capture).write_bytes(base64.b64decode(tab.call("Page.captureScreenshot",format="png")["data"]))
     added = cli("chat","--session",sid,"--prompt","桌面新增交接","--no-stream")
     assert added["content"]=="终端回答已保存。"
     cli("rename",sid,"桌面刚核对的标题")
@@ -40,9 +42,9 @@ def verify(tab, accounts, token, url):
     tab.wait("!el('delete-dialog').open && !el('delete-change').hidden && !state.busy")
     assert tab.js("el('messages').textContent.includes('桌面新增交接') && el('title').textContent==='桌面刚核对的标题'")
     assert tab.js("el('prompt').value==='下一班次的提问' && el('max-tokens').value==='512' && el('value').value==='未保存的记忆值'")
+    assert tab.js("document.activeElement===el('delete-change')")
     assert len(cli("history",sid))==6
     if capture := os.environ.get("QWEN_DELETE_SCREENSHOT"):
-        tab.js("el('delete-change').scrollIntoView({block:'start'})")
         Path(capture).write_bytes(base64.b64decode(tab.call("Page.captureScreenshot",format="png")["data"]))
     print("390px 确认框默认聚焦取消，Escape 保留会话。桌面追加并改名，后台同步后确认框仍使用打开时的条件。",flush=True)
     print("冲突后显示最新标题及问答，消息草稿、512 token 预算与未保存的记忆都在。",flush=True)
