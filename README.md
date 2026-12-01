@@ -25,12 +25,15 @@ scripts/qwen-manager serve
 scripts/qwen-remote models
 scripts/qwen-remote chat --model l2 --project 研发
 scripts/qwen-remote sessions
+scripts/qwen-remote sessions --search '误差系数'
 scripts/qwen-remote chat --session <会话ID> --prompt '继续刚才的话题'
 scripts/qwen-remote history <会话ID>
 scripts/qwen-remote remember --project 研发 术语 '本项目对该术语的说明'
 ```
 
 可用 `--json` 输出机器可读结果。发送失败时，客户端输出会话 ID 和请求键；对同一会话和问题使用相同的 `--request-key` 可以取回已保存的回答。网页和远程命令行共用同一份会话记录。有状态会话正常携带最近 20 轮问答；如果模型报告超出窗口，网关会减少本次带入的较早轮次，保留显式记忆和当前问题，并告诉客户端额外省略了多少轮。历史记录仍可完整查阅。
+
+在工作台侧栏的「查找会话」输入标题、项目名或记得的一段原文，点击结果可继续对话。远程命令行使用 `sessions --search`，API 使用 `GET /api/sessions?q=关键词`。最多输入 128 个字符，按字面子串查找，英文字母忽略 ASCII 大小写，`%` 和 `_` 也可以直接查找。结果仅来自当前账号，按最近活动排序。正文命中时显示最近一次匹配附近的文字。
 
 工作台会随生成显示回答。「停止等待」保留输入框中的问题，可以直接重发。已完成的问答会同步到其他终端。如果恰好在保存时断线，用相同请求键重试可取回服务器已经保存的回答。
 

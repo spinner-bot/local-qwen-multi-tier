@@ -101,6 +101,7 @@ def main():
     sub.add_parser("status")
     sessions = sub.add_parser("sessions")
     sessions.add_argument("--offset",type=int,default=0)
+    sessions.add_argument("--search", default="", help="通过标题、项目或正文查找会话")
     history = sub.add_parser("history")
     history.add_argument("session")
     chat = sub.add_parser("chat")
@@ -133,8 +134,17 @@ def main():
             status = api.call("/api/status")
             emit(status if args.json else [[k,v] for k,v in status.items()],args.json)
         elif args.cmd == "sessions":
-            rows = api.call("/api/sessions?limit=100&offset="+str(args.offset))
-            emit(rows if args.json else [[r["id"],r["tier"],r["project"],r["title"]] for r in rows],args.json)
+            params = {"limit": 100, "offset": args.offset}
+            if args.search.strip():
+                params["q"] = args.search.strip()
+            rows = api.call("/api/sessions?" + urlencode(params))
+            if args.json:
+                emit(rows, True)
+            else:
+                for row in rows:
+                    print("  ".join([row["id"], row["tier"], row["project"], row["title"]]))
+                    if row.get("match_excerpt"):
+                        print("    " + " ".join(row["match_excerpt"].split()))
         elif args.cmd == "history":
             rows, after = [], 0
             while True:

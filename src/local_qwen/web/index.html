@@ -7,6 +7,8 @@
 <div id="workspace" hidden>
 <aside><h2>会话</h2><form id="create">
 <label>模型<select id="model"></select></label><label>项目（可选）<input id="project" maxlength="80" placeholder="例如：研发笔记"></label><button>新建会话</button></form>
+<form id="search" role="search"><label for="query">查找会话</label><input id="query" type="search" maxlength="128" placeholder="标题、项目或正文"><div><button id="clear-search" type="button" hidden>清除</button><button>查找</button></div></form>
+<p id="no-matches" role="status" hidden>没有找到匹配的会话。</p>
 <nav id="sessions" aria-label="历史会话"></nav><button id="more" hidden>更多会话</button></aside>
 <main class="conversation"><div class="title"><div><small id="context"></small><h1 id="title">选择或新建会话</h1></div><button id="remove" hidden>删除会话</button></div>
 <div id="messages" role="log" aria-label="对话记录"></div>
