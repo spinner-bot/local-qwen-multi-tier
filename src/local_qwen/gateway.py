@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from .accounts import Accounts
 from .backend import Backend, Unavailable
 from .config import load_tiers
+from .context_window import discard_old_pairs, exceeded
 from .protocol import Completion
 from .http_limits import RequestLimits
 from .workspace_api import workspace_router
@@ -89,7 +90,7 @@ def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_
         return {"object": "list", "data": [{"id": t.name, "object": "model",
                 "owned_by": "local", "created": 0} for t in tiers.values() if user.permits(t.name)]}
 
-    async def forward(body, user):
+    async def forward(body, user, *, managed_history=False):
         tier = tiers.get(body.model)
         if not tier:
             raise HTTPException(404, "未知模型")
@@ -97,14 +98,29 @@ def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_
             raise HTTPException(403, "账号无权使用该模型")
         async with AsyncExitStack() as stack:
             engine = await stack.enter_async_context(scheduler.lease(user.id, tier, limit=user.concurrency))
-            upstream = await stack.enter_async_context(app.state.client.stream(
-                "POST", engine.url + "/chat/completions", headers=engine.headers,
-                json=body.model_dump(exclude_none=True)))
-            if upstream.is_error:
-                raise HTTPException(upstream.status_code, "模型拒绝请求，请检查上下文长度和参数")
+            payload = body.model_dump(exclude_none=True)
+            omitted = 0
+            while True:
+                request = app.state.client.build_request("POST", engine.url + "/chat/completions",
+                                                         headers=engine.headers, json=payload)
+                upstream = await app.state.client.send(request, stream=True)
+                if not upstream.is_error:
+                    stack.push_async_callback(upstream.aclose)
+                    break
+                try:
+                    context_error = upstream.status_code == 400 and exceeded(await upstream.aread())
+                finally:
+                    await upstream.aclose()
+                if not context_error:
+                    raise HTTPException(upstream.status_code, "模型拒绝请求，请检查参数或模型状态")
+                drop = discard_old_pairs(payload["messages"]) if managed_history else 0
+                if not drop:
+                    raise HTTPException(400, "输入超出模型窗口，请缩短问题、记忆或输出长度")
+                omitted += drop
             if body.stream:
                 return LeasedStream(upstream, stack.pop_all())
-            return Response(await upstream.aread(), media_type="application/json")
+            return Response(await upstream.aread(), media_type="application/json",
+                            headers={"X-Omitted-History-Turns":str(omitted)})
 
     @app.post("/v1/chat/completions")
     async def complete(body: Completion, user=Depends(identity)):
