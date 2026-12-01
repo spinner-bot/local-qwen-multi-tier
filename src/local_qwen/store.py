@@ -30,6 +30,13 @@ def session_head(path: Path, session_id: str) -> dict | None:
     return dict(row) if row else None
 
 
+def public_message(row):
+    result = dict(row)
+    if result["origin_tier"] is None:
+        del result["origin_tier"]
+    return result
+
+
 class ForkConflict(ValueError):
     pass
 
@@ -120,6 +127,9 @@ class ConversationStore:
             )
             db.execute("BEGIN IMMEDIATE")
             columns = {row["name"] for row in db.execute("PRAGMA table_info(sessions)")}
+            message_columns = {row["name"] for row in db.execute("PRAGMA table_info(messages)")}
+            if "origin_tier" not in message_columns:
+                db.execute("ALTER TABLE messages ADD COLUMN origin_tier TEXT")
             receipt_columns = {row["name"] for row in db.execute("PRAGMA table_info(turn_receipts)")}
             if "omitted_turns" not in receipt_columns:
                 db.execute("ALTER TABLE turn_receipts ADD COLUMN omitted_turns INTEGER NOT NULL DEFAULT 0")
@@ -175,9 +185,11 @@ class ConversationStore:
             )
             if not created.rowcount:
                 return None
-            db.execute("""INSERT INTO messages(session_id,role,content,created_at)
-                          SELECT ?,role,content,created_at FROM messages
-                          WHERE session_id=? ORDER BY id""", (branch_id, source_id))
+            db.execute("""INSERT INTO messages(session_id,role,content,created_at,origin_tier)
+                          SELECT ?,m.role,m.content,m.created_at,
+                                 CASE WHEN m.role=\'assistant\' THEN COALESCE(m.origin_tier,s.tier) END
+                          FROM messages m JOIN sessions s ON s.id=m.session_id
+                          WHERE m.session_id=? ORDER BY m.id""", (branch_id, source_id))
             if request_key:
                 db.execute("INSERT INTO fork_receipts(source_id,request_key,tier,branch_id) VALUES (?,?,?,?)",
                            (source_id, request_key, tier, branch_id))
@@ -264,10 +276,10 @@ class ConversationStore:
 
     def messages_after(self, session_id: str, after: int, limit: int) -> list[dict]:
         with self._connect() as db:
-            rows = db.execute("""SELECT id, role, content, created_at FROM messages
+            rows = db.execute("""SELECT id, role, content, created_at, origin_tier FROM messages
                 WHERE session_id=? AND id>? ORDER BY id LIMIT ?""",
                 (session_id, after, limit)).fetchall()
-        return [dict(row) for row in rows]
+        return [public_message(row) for row in rows]
 
     def history_page(self, session_id: str, limit: int, *, before=None, after=None, through=None):
         """Read metadata, an indexed message window and its boundaries in one snapshot."""
@@ -290,7 +302,7 @@ class ConversationStore:
                 predicate += f" AND id {operator} ?"
                 params.append(cursor)
             order = "ASC" if after is not None else "DESC"
-            rows = db.execute(f"SELECT id,role,content,created_at FROM messages WHERE {predicate} "
+            rows = db.execute(f"SELECT id,role,content,created_at,origin_tier FROM messages WHERE {predicate} "
                               f"ORDER BY id {order} LIMIT ?", [*params, limit]).fetchall()
             if after is None:
                 rows.reverse()
@@ -301,7 +313,7 @@ class ConversationStore:
                     (session_id, rows[0]["id"], session_id, rows[-1]["id"])).fetchone()
             else:
                 older, newer = after is not None, before is not None
-        return {**dict(session), "messages": [dict(row) for row in rows],
+        return {**dict(session), "messages": [public_message(row) for row in rows],
                 "has_older": bool(older), "has_newer": bool(newer)}
 
     @contextmanager
@@ -317,7 +329,7 @@ class ConversationStore:
                 return
             rows = db.execute("SELECT id, role, content, created_at FROM messages "
                               "WHERE session_id=? ORDER BY id", (session_id,))
-            yield dict(meta), map(dict, rows)
+            yield dict(meta), map(public_message, rows)
 
     def delete_session(self, session_id: str) -> bool:
         with self._connect() as db:
