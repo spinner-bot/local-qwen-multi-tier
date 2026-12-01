@@ -19,7 +19,7 @@ from .protocol import Completion
 from .http_limits import CompletionRequestID, RequestLimits
 from .turn_stream import OwnedStream
 from .workspace_api import workspace_router
-from .scheduler import Capacity, Scheduler
+from .scheduler import AlreadyAdmitted, Capacity, QueueWithdrawn, Scheduler
 from .store import database_busy, session_head
 
 
@@ -64,6 +64,11 @@ def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_
                                 headers={"Retry-After": "1"})
         raise exc
 
+    @app.exception_handler(QueueWithdrawn)
+    async def withdrawn(request, exc):
+        return JSONResponse({"detail": str(exc), "code": "request_withdrawn"}, 409,
+                            headers={"Cache-Control": "private, no-store"})
+
     @app.exception_handler(Capacity)
     async def capacity(request, exc):
         return JSONResponse({"detail": str(exc), "code": "queue_full"}, 429, headers={"Retry-After": "2"})
@@ -90,6 +95,19 @@ def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_
     async def status(response: Response, user=Depends(identity), selected=Depends(selected_session)):
         response.headers["Cache-Control"] = "private, no-store"
         return {"user": user.name, "user_limit": user.concurrency, **scheduler.status(user.id), **selected}
+
+    @app.delete("/api/queue/{request_id}")
+    async def withdraw_request(request_id: str, user=Depends(identity)):
+        headers = {"Cache-Control": "private, no-store"}
+        try:
+            removed = await scheduler.withdraw(user.id, request_id)
+        except AlreadyAdmitted as exc:
+            return JSONResponse({"detail":"请求已开始加载或推理", "code":"request_already_admitted",
+                                 "state":str(exc)}, 409, headers=headers)
+        if not removed:
+            return JSONResponse({"detail":"未找到本账号的在途请求", "code":"request_not_found"}, 404,
+                                headers=headers)
+        return JSONResponse({"id":request_id, "state":"withdrawn"}, headers=headers)
 
     @app.get("/api/models")
     async def model_details(response: Response, user=Depends(identity)):
