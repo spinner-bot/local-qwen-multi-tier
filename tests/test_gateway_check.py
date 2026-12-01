@@ -1,6 +1,7 @@
 """Standalone diagnostics over a real gateway socket, plus malformed response checks."""
 import asyncio
 import io
+from contextlib import redirect_stderr, redirect_stdout
 import json
 import os
 import runpy
@@ -12,6 +13,7 @@ import time
 import unittest
 from email.message import Message
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import httpx
@@ -96,6 +98,23 @@ class GatewayCheckCases(unittest.TestCase):
             client.open.return_value = Response(json.dumps(good).encode(), media, request_id)
             with self.subTest(model=model, answer=answer, reason=reason, media=media, request_id=request_id):
                 self.assertEqual(REMOTE["check_case"](client, "l1", False)["status"], "failed")
+
+    def test_interrupt_preserves_completed_rows_and_partial_case(self):
+        api = Mock()
+        models = [{"id":n, "checkpoint":n, "weights":"ready", "required_gpus":1} for n in ("l1","l2","l3")]
+        api.call.return_value = {"sampled_at":None, "data":models}
+        first = {"status":"passed", "case":"json_arithmetic", "http_status":200}
+        second = {"status":"passed", "case":"stream_context", "http_status":200}
+        output = io.StringIO()
+        batch = REMOTE["check_models"]
+        with patch.dict(batch.__globals__, {"check_case":Mock(side_effect=[first, second, first, KeyboardInterrupt()])}):
+            with redirect_stdout(output), redirect_stderr(io.StringIO()):
+                code = batch(SimpleNamespace(tiers=[], all_models=True, json=True), api)
+        report = json.loads(output.getvalue())
+        self.assertEqual(code, 130)
+        self.assertEqual([r["status"] for r in report["results"]], ["passed","interrupted"])
+        self.assertEqual(report["results"][1]["checks"], [first])
+        self.assertEqual(report["unstarted"], ["l3"])
 
     def test_only_documented_capacity_codes_defer(self):
         for status, code, expected in [(503,"insufficient_gpus","deferred"), (429,"queue_full","deferred"),
