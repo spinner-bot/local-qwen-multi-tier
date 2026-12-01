@@ -61,7 +61,10 @@ class Client:
                     error = {}
                 if not isinstance(error, dict):
                     error = {}
-                raise GatewayError(exc.code, error.get("code"), error.get("detail") or exc.reason,
+                detail = error.get("detail") or exc.reason
+                if error.get("code") == "title_changed" and isinstance(error.get("current_title"), str):
+                    detail += "。当前标题为 " + json.dumps(error["current_title"], ensure_ascii=False)
+                raise GatewayError(exc.code, error.get("code"), detail,
                                    exc.headers.get("X-Request-ID")) from None
 
     def call(self, path, method="GET", body=None, request_key=None, *, memory_revision=None):
