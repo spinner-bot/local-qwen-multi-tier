@@ -235,8 +235,10 @@ def output_limit(value):
 
 def history_label(row):
     context = row.get("history_context")
-    if context and context["included_turns"] < context["total_turns"]:
-        return f"带入历史 {context['included_turns']}/{context['total_turns']} 轮"
+    if isinstance(context, dict):
+        included, total = context.get("included_turns"), context.get("total_turns")
+        if type(included) is int and type(total) is int and 0 <= included < total:
+            return f"带入历史 {included}/{total} 轮"
     return ""
 
 
