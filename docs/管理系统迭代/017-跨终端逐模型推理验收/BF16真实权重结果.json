@@ -1,0 +1,90 @@
+{
+  "started_at": "2026-12-01T18:33:05+00:00",
+  "catalogue_sampled_at": "2026-12-01T18:33:05+00:00",
+  "results": [
+    {
+      "id": "l1",
+      "checkpoint": "Qwen3.5-4B",
+      "weights": "ready",
+      "required_gpus": 1,
+      "status": "passed",
+      "checks": [
+        {
+          "case": "json_arithmetic",
+          "status": "passed",
+          "http_status": 200,
+          "request_id": "807edea2607b4b93a5f194c12a50c190",
+          "answer": "2\n",
+          "elapsed_ms": 15622.23
+        },
+        {
+          "case": "stream_context",
+          "status": "passed",
+          "http_status": 200,
+          "request_id": "2dfcb43a301f4627976e099665a8b633",
+          "first_content_ms": 5448.49,
+          "answer": "琥珀\n",
+          "elapsed_ms": 9380.86
+        }
+      ]
+    },
+    {
+      "id": "l2",
+      "checkpoint": "Qwen3.5-9B",
+      "weights": "ready",
+      "required_gpus": 1,
+      "status": "passed",
+      "checks": [
+        {
+          "case": "json_arithmetic",
+          "status": "passed",
+          "http_status": 200,
+          "request_id": "1b5e64cd885247c7afc7a68981e0aaf2",
+          "answer": "2\n",
+          "elapsed_ms": 33596.13
+        },
+        {
+          "case": "stream_context",
+          "status": "passed",
+          "http_status": 200,
+          "request_id": "ea6ae5ccf6924e79a3847b80e443e611",
+          "first_content_ms": 14555.8,
+          "answer": "琥珀\n",
+          "elapsed_ms": 21220.67
+        }
+      ]
+    },
+    {
+      "id": "l3q",
+      "checkpoint": "Qwen3.5-27B",
+      "weights": "ready",
+      "required_gpus": 2,
+      "status": "passed",
+      "checks": [
+        {
+          "case": "json_arithmetic",
+          "status": "passed",
+          "http_status": 200,
+          "request_id": "4810087b311f48e5b00189f310db4abd",
+          "answer": "2",
+          "elapsed_ms": 84676.15
+        },
+        {
+          "case": "stream_context",
+          "status": "passed",
+          "http_status": 200,
+          "request_id": "e812c0095eda4d28aec35800b383ad17",
+          "first_content_ms": 43107.63,
+          "answer": "琥珀",
+          "elapsed_ms": 51420.41
+        }
+      ]
+    }
+  ],
+  "counts": {
+    "passed": 3,
+    "failed": 0,
+    "deferred": 0
+  },
+  "backend": "transformers_cpu"
+}
