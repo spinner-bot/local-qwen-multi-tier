@@ -77,7 +77,7 @@ async function refreshStatus() {
   if (!token || token !== state.token) return;
   const load = s.loading ? "加载 "+s.loading : (s.model || "模型待机");
   el("runtime").textContent = s.user+" · "+load+(s.waiting ? " · 等待 "+s.waiting : "");
-  if (id && ownsView(id, epoch) && Object.hasOwn(s, "session")) await followSession(id, epoch, s.session);
+  if (id && ownsView(id, epoch) && "session" in s) await followSession(id, epoch, s.session);
   if (!controller || controller !== state.abort || !state.awaitingText || !state.session) return;
   const request = (s.requests || []).find(row => row.session_id === state.session.id);
   if (!request) return;
@@ -226,6 +226,11 @@ async function followSession(id, epoch, head) {
     if (listed) listed.title = head.title;
     el("title").textContent = head.title || "新会话";
     renderSessions();
+  }
+  if (head.latest_id < state.lastMessage) {
+    const page = await historyData(id);
+    if (ownsView(id, epoch)) showHistory(page);
+    return;
   }
   const provisional = el("messages").querySelector("[data-provisional]");
   if (state.after || (head.latest_id === state.lastMessage && !provisional)) return;
