@@ -13,13 +13,19 @@
 <form id="search" role="search"><label for="query">查找会话</label><input id="query" type="search" maxlength="128" placeholder="标题、项目或正文"><div><button id="clear-search" type="button" hidden>清除</button><button>查找</button></div></form>
 <p id="no-matches" role="status" hidden>没有找到匹配的会话。</p>
 <nav id="sessions" aria-label="历史会话"></nav><button id="more" hidden>更多会话</button></aside>
-<main class="conversation"><div class="title"><div><small id="context"></small><h1 id="title">选择或新建会话</h1></div><div class="session-actions"><button type="button" id="open-fork" hidden>分支续聊</button><details id="export-menu" hidden><summary>导出会话</summary>
+<main class="conversation"><div class="title"><div><small id="context"></small><div class="heading-name"><h1 id="title">选择或新建会话</h1><button id="open-rename" type="button" hidden>改名</button></div></div><div class="session-actions"><button type="button" id="open-fork" hidden>分支续聊</button><details id="export-menu" hidden><summary>导出会话</summary>
 <div><button type="button" id="export-txt">纯文本 (.txt)</button><button type="button" id="export-json">JSON (.json)</button></div></details><button id="remove" hidden>删除会话</button></div></div>
 <div id="history-nav" role="group" aria-label="对话记录翻页" hidden><button type="button" id="older">更早消息</button><button type="button" id="newer">较新消息</button><button type="button" id="latest">回到最新</button></div>
 <div id="messages" role="log" aria-label="对话记录"></div>
 <form id="compose" hidden><label for="prompt">消息</label><textarea id="prompt" rows="3" maxlength="24000" required></textarea><div class="actions"><span id="pending" role="status"></span><button type="button" id="cancel" hidden>停止等待</button><button id="send" class="primary">发送</button></div></form></main>
 <section id="notes"><h2>记忆</h2><label>适用范围<select id="scope"><option value="">个人</option></select></label>
 <div id="memories"></div><form id="save"><label>名称<input id="key" maxlength="100" required></label><label>内容<textarea id="value" maxlength="2000" rows="3" required></textarea></label><p id="memory-conflict" role="alert" hidden></p><button id="memory-save">保存记忆</button></form></section></div>
+<dialog id="rename-dialog" aria-labelledby="rename-heading"><form id="rename">
+<h2 id="rename-heading">修改会话标题</h2>
+<label>新标题<input id="rename-title" required aria-describedby="rename-limit" autocomplete="off"></label>
+<small id="rename-limit">最多 100 个字符</small><p id="rename-error" role="alert" hidden></p>
+<div class="actions"><button id="rename-cancel" type="button">取消</button><button id="rename-save" class="primary">保存标题</button></div>
+</form></dialog>
 <dialog id="fork-dialog" aria-labelledby="fork-title"><form id="fork">
 <h2 id="fork-title">创建会话分支</h2><p>新分支会保留当前项目和全部已保存消息。原会话可以继续使用。</p>
 <label>新分支使用的模型<select id="fork-model" required autofocus></select></label>
