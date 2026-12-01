@@ -3,7 +3,7 @@
 <title>Qwen 工作台</title><link rel="stylesheet" href="/assets/workbench.css"><script defer src="/assets/workbench.js"></script></head>
 <body>
 <header><strong>Qwen <span>工作台</span></strong><div><span id="runtime" role="status"></span> <button id="logout" hidden>退出</button></div></header>
-<main id="login"><form id="access"><h1>连接工作台</h1><label>个人访问令牌<input id="token" type="password" autocomplete="off" required autofocus></label><button class="primary">连接</button></form></main>
+<main id="login"><form id="access"><h1>连接工作台</h1><p id="login-reason" role="status" hidden></p><label>访问令牌<input id="token" type="password" autocomplete="off" required autofocus></label><button class="primary">连接</button></form></main>
 <div id="workspace" hidden>
 <aside><h2>会话</h2><form id="create">
 <label>模型<select id="model"></select></label><label>项目（可选）<input id="project" maxlength="80" placeholder="例如：研发笔记"></label><button>新建会话</button></form>
