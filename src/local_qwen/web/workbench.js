@@ -1,0 +1,175 @@
+"use strict";
+const el = id => document.getElementById(id);
+const state = {token:"", session:null, sessions:[], busy:false, abort:null, timer:null};
+let noticeTimer;
+
+function notice(message) {
+  clearTimeout(noticeTimer);
+  el("notice").textContent = message;
+  el("notice").hidden = !message;
+  noticeTimer = setTimeout(() => el("notice").hidden = true, 8000);
+}
+function logout() {
+  clearInterval(state.timer);
+  Object.assign(state, {token:"", session:null, sessions:[]});
+  el("workspace").hidden = el("logout").hidden = true;
+  el("login").hidden = false;
+  el("runtime").textContent = "";
+  for (const id of ["messages","sessions","memories"]) el(id).replaceChildren();
+  for (const id of ["prompt","project","key","value","token"]) el(id).value = "";
+  el("title").textContent = "选择或新建会话";
+  el("context").textContent = "";
+  el("compose").hidden = el("remove").hidden = true;
+  el("scope").replaceChildren(new Option("个人", ""));
+  el("token").focus();
+}
+async function api(path, method="GET", data, signal) {
+  const response = await fetch(path, {method, signal, cache:"no-store",
+    headers:{Authorization:"Bearer "+state.token, "Content-Type":"application/json"},
+    body:data === undefined ? undefined : JSON.stringify(data)});
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    if (response.status === 401) logout();
+    throw new Error(typeof error.detail === "string" ? error.detail : "请求失败 ("+response.status+")");
+  }
+  if (response.status !== 204) return response.json();
+}
+async function action(job) {
+  if (state.busy) return;
+  state.busy = true;
+  const controls = document.querySelectorAll("button:not(#cancel), select, input, textarea");
+  controls.forEach(item => item.disabled = true);
+  try { await job(); }
+  catch (e) { notice(e.name === "AbortError" ? "已停止等待。重新打开会话可同步最新记录。" : e.message); }
+  finally {
+    state.busy = false;
+    controls.forEach(item => item.disabled = false);
+  }
+}
+function button(text, job) {
+  const item = document.createElement("button");
+  item.type = "button"; item.textContent = text;
+  item.onclick = () => action(job);
+  return item;
+}
+function form(id, job) {
+  el(id).onsubmit = event => { event.preventDefault(); action(job); };
+}
+async function refreshStatus() {
+  const token = state.token;
+  const s = await api("/api/status");
+  if (!token || token !== state.token) return;
+  const load = s.loading ? "加载 "+s.loading : (s.model || "模型待机");
+  el("runtime").textContent = s.user+" · "+load+(s.waiting ? " · 等待 "+s.waiting : "");
+}
+function renderSessions() {
+  el("sessions").replaceChildren(...state.sessions.map(s => {
+    const item = button(s.title || ("新会话 · "+s.tier.toUpperCase()), () => openSession(s.id));
+    item.setAttribute("aria-current", String(s.id === state.session?.id));
+    return item;
+  }));
+}
+async function list(append=false) {
+  const rows = await api("/api/sessions?limit=30&offset="+(append ? state.sessions.length : 0));
+  state.sessions = append ? state.sessions.concat(rows) : rows;
+  renderSessions();
+  el("more").hidden = rows.length < 30;
+}
+function message(row) {
+  const item = document.createElement("div");
+  item.className = "message"+(row.role === "user" ? " mine" : "");
+  const label = document.createElement("b");
+  label.textContent = row.role === "user" ? "你" : "Qwen";
+  item.append(label, document.createTextNode(row.content));
+  el("messages").append(item);
+}
+async function listMemories() {
+  const project = el("scope").value;
+  const rows = await api("/api/memories?project="+encodeURIComponent(project));
+  el("memories").replaceChildren(...rows.map(row => {
+    const item = document.createElement("article");
+    const name = document.createElement("strong");
+    name.textContent = row.key;
+    const value = document.createElement("p");
+    value.textContent = row.value;
+    item.append(name,value,button("编辑", () => {
+      el("key").value=row.key; el("value").value=row.value;
+    }),button("删除", async () => {
+      if (!confirm("删除记忆「"+row.key+"」？")) return;
+      await api("/api/memories?"+new URLSearchParams({project,key:row.key}),"DELETE");
+      await listMemories();
+    }));
+    return item;
+  }));
+}
+async function openSession(id) {
+  let after=0, detail;
+  const rows=[];
+  do {
+    detail=await api("/api/sessions/"+id+"?limit=200&after="+after);
+    rows.push(...detail.messages);
+    if (detail.messages.length) after=detail.messages.at(-1).id;
+  } while (detail.has_more);
+  state.session=detail;
+  el("title").textContent=detail.title || "新会话";
+  el("context").textContent=[detail.tier.toUpperCase(),detail.project].filter(Boolean).join(" · ");
+  el("prompt").value="";
+  el("messages").replaceChildren();
+  rows.forEach(message);
+  el("messages").scrollTop=el("messages").scrollHeight;
+  el("scope").replaceChildren(new Option("个人",""));
+  if (detail.project) el("scope").add(new Option(detail.project,detail.project));
+  el("key").value=el("value").value="";
+  el("compose").hidden=el("remove").hidden=false;
+  renderSessions();
+  await listMemories();
+}
+form("access",async () => {
+  state.token=el("token").value.trim();
+  await refreshStatus();
+  const models=await api("/v1/models");
+  el("model").replaceChildren(...models.data.map(m => new Option(m.id.toUpperCase(),m.id)));
+  await list();
+  await listMemories();
+  el("token").value="";
+  el("login").hidden=true;
+  el("workspace").hidden=el("logout").hidden=false;
+  state.timer=setInterval(() => refreshStatus().catch(e => notice(e.message)),5000);
+});
+el("logout").onclick=logout;
+form("create",async () => {
+  const s=await api("/api/sessions","POST",{model:el("model").value,project:el("project").value.trim()});
+  await list(); await openSession(s.id);
+});
+el("more").onclick=() => action(() => list(true));
+el("scope").onchange=() => action(async () => {
+  el("key").value=el("value").value=""; await listMemories();
+});
+form("save",async () => {
+  await api("/api/memories","PUT",{key:el("key").value,value:el("value").value,project:el("scope").value});
+  el("key").value=el("value").value=""; await listMemories();
+});
+el("remove").onclick=() => action(async () => {
+  if (!confirm("删除此会话和全部消息？")) return;
+  await api("/api/sessions/"+state.session.id,"DELETE");
+  state.session=null; el("messages").replaceChildren();
+  el("title").textContent="选择或新建会话"; el("context").textContent="";
+  el("compose").hidden=el("remove").hidden=true;
+  el("scope").replaceChildren(new Option("个人",""));
+  el("key").value=el("value").value="";
+  await list(); await listMemories();
+});
+form("compose",async () => {
+  const content=el("prompt").value.trim();
+  if (!content || !state.session) return;
+  const id=state.session.id;
+  state.abort=new AbortController();
+  el("cancel").hidden=false; el("pending").textContent="正在等待模型回答…";
+  try {
+    await api("/api/sessions/"+id+"/turns","POST",{content},state.abort.signal);
+    await list(); await openSession(id);
+  } finally {
+    state.abort=null; el("cancel").hidden=true; el("pending").textContent="";
+  }
+});
+el("cancel").onclick=() => state.abort?.abort();
