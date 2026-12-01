@@ -889,8 +889,13 @@ el("memory-apply").onclick = () => action(async () => {
     const result = await api("/api/memories/import?"+query, "POST", attempt.file, {"Idempotency-Key":attempt.key});
     if (result.revision !== attempt.revision || !Number.isInteger(result.added)) throw new Error("网关未确认恢复结果。");
     resetMemoryImport();
-    showMemoryReview("已新增 "+result.added+" 条，内容相同 "+result.same+" 条，保留已有冲突值 "+result.conflicts+" 条。");
-    await listMemories();
+    const summary = "已新增 "+result.added+" 条，内容相同 "+result.same+" 条，保留已有冲突值 "+result.conflicts+" 条。";
+    showMemoryReview(summary);
+    try {
+      await listMemories();
+    } catch (refreshError) {
+      if (!(refreshError instanceof LoginChanged)) showMemoryReview(summary+" 记忆列表暂时无法刷新。");
+    }
   } catch (error) {
     if (error instanceof LoginChanged) return;
     if ([409,412,422].includes(error.status)) resetMemoryImport();
