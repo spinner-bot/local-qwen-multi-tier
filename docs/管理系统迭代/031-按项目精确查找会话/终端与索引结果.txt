@@ -1,0 +1,7 @@
+个人临时工作区 120 个项目范围、13,200 个会话、158,400 条消息。
+限定项目的查询计划 ['SEARCH s USING INDEX sessions_by_project (project=?)', 'SEARCH hit USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN', 'CORRELATED SCALAR SUBQUERY 2', 'SEARCH m USING INDEX messages_by_session (session_id=?)', 'CORRELATED SCALAR SUBQUERY 1', 'SEARCH messages USING COVERING INDEX messages_by_session (session_id=?)']
+所有项目搜索未命中正文，首次 91.15 ms，后续 11 次中位数 69.83 ms，P95 73.40 ms。
+指定项目搜索未命中正文，首次 2.26 ms，后续 11 次中位数 1.62 ms，P95 1.79 ms。
+新终端连接实际 v1.8.0 网关，项目筛选明确失败，标准输出为空；原有列表命令仍可用。
+双设备 CLI 逐页读出全部 120 个范围；关键词与特殊字符项目组合筛选的 110 个编号、顺序与摘要全量吻合。旧客户端可直连新版，未授权模型的账号可查历史。
+工作区异位恢复后旧凭证收到 401，换发令牌得到相同的项目目录和末页。
