@@ -10,6 +10,7 @@ let deleteReview = null;
 let titleSearchDirty = false;
 let projectPage = [];
 let projectSequence = 0;
+let usageSequence = 0;
 let modelCatalogue = null;
 let statusSequence = 0;
 let appliedStatus = 0;
@@ -52,6 +53,11 @@ function logout(reason="") {
   appliedStatus = ++statusSequence;
   renderRequests([]);
   el("queue-panel").open = false;
+  usageSequence++;
+  el("usage-panel").open = false;
+  el("usage-days").value = "30";
+  el("usage-summary").textContent = "";
+  el("usage-models").replaceChildren();
   el("model-details").open = false;
   el("model-details").removeAttribute("aria-busy");
   el("model-info").textContent = "";
@@ -296,7 +302,40 @@ async function list(append=false, query=state.query, project=state.project) {
   el("clear-search").hidden = !query && project === null;
   el("no-matches").hidden = (!query && project === null) || state.sessions.length > 0;
 }
+function measuredTokens(row) {
+  return "输入 "+row.prompt_tokens.toLocaleString()+" / 输出 "+row.completion_tokens.toLocaleString()+" token";
+}
+async function refreshUsage() {
+  const sequence = ++usageSequence;
+  if (!state.token || !el("usage-panel").open) return;
+  const summary = el("usage-summary"), models = el("usage-models");
+  summary.textContent = "正在读取用量…";
+  models.replaceChildren();
+  try {
+    const report = await api("/api/usage?days="+encodeURIComponent(el("usage-days").value));
+    if (sequence !== usageSequence) return;
+    const total = report.totals;
+    function describe(row) {
+      const coverage = row.reported_requests+"/"+row.requests+" 次有用量回执";
+      return coverage+(row.reported_requests ? "\n"+measuredTokens(row) : "");
+    }
+    summary.textContent = report.from_date+" 至 "+report.through_date+" UTC\n"+
+      (total.requests ? describe(total) : "这段时间没有已记录的推理。");
+    for (const row of report.by_model) {
+      const li = document.createElement("li");
+      const source = row.source === "workspace" ? "工作区" : "推理 API";
+      li.textContent = row.model.toUpperCase()+" · "+source+"\n"+describe(row);
+      models.append(li);
+    }
+  } catch (error) {
+    if (sequence === usageSequence && !(error instanceof LoginChanged)) summary.textContent = "读取用量失败。"+error.message;
+  }
+}
+el("usage-panel").ontoggle = refreshUsage;
+el("usage-days").onchange = refreshUsage;
+el("usage-refresh").onclick = refreshUsage;
 function markAnswerDetails(label, row) {
+  if (row.usage) label.textContent += " · "+measuredTokens(row.usage);
   if (row.finish_reason === "length") label.textContent += " · 达到输出上限，可发消息继续";
   const context = row.history_context;
   if (context && Number.isSafeInteger(context.included_turns) && Number.isSafeInteger(context.total_turns)
@@ -937,6 +976,7 @@ form("compose",async () => {
       if (follow) history.scrollTop=history.scrollHeight;
     });
     committed=true;
+    void refreshUsage();
     question.dataset.provisional = preview.dataset.provisional = "";
     markAnswerDetails(preview.firstChild, answer);
     preview.removeAttribute("aria-busy");
