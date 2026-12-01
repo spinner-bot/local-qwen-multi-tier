@@ -60,6 +60,36 @@ def verify(tab, accounts, token, url):
     assert store.session(sid) is None
     assert tab.js("el('prompt').value==='下一班次的提问' && el('max-tokens').value==='512'")
     print("从较早搜索结果删除时先回到最新 40 条，54 条消息完整保留；再次明确确认后删除，输入草稿仍可用于新会话。")
+    tab.submit("create",{"model":"l1","project":"单独复验"})
+    scratch = tab.js("state.session.id")
+    assert tab.js("el('prompt').value==='下一班次的提问'")
+    tab.js("""clearTimeout(state.timer);el('remove').click();
+              (()=>{const original=window.fetch.bind(window);
+              window.fetch=async (...args)=>{
+                  if(String(args[0]).endsWith('/delete')){
+                      window.fetch=original;
+                      return new Response('null',{status:200});
+                  }
+                  return original(...args);
+              };})()""")
+    tab.submit("delete-session",{})
+    tab.wait("el('delete-dialog').open && el('delete-error').textContent.includes('未确认删除')")
+    assert store.session(scratch) is not None
+    tab.js("""(()=>{const original=window.fetch.bind(window);
+              window.fetch=async (...args)=>{
+                  const reply=await original(...args);
+                  if(String(args[0]).endsWith('/delete') && reply.status===204){
+                      window.fetch=original;
+                      throw new TypeError('回执丢失');
+                  }
+                  return reply;
+              };})()""")
+    tab.submit("delete-session",{})
+    tab.wait("el('delete-dialog').open && el('delete-error').textContent.includes('回执丢失')")
+    assert store.session(scratch) is None
+    tab.submit("delete-session",{})
+    tab.wait("!el('delete-dialog').open && !state.session && el('prompt').value==='下一班次的提问'")
+    print("异常的 200 回包没有导致界面宣布删除。真实 204 回执丢失后再核对，页面收敛到已删除状态并保留草稿。")
 
 
 if __name__=="__main__":
