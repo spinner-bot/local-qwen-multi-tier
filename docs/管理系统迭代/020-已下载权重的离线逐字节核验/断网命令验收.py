@@ -10,8 +10,8 @@ from pathlib import Path
 
 def main():
     repo = Path(__file__).resolve().parents[3]
-    interfaces = sorted(p.name for p in Path("/sys/class/net").iterdir())
-    if interfaces != ["lo"] or Path("/sys/class/net/lo/operstate").read_text().strip() != "down":
+    interfaces = json.loads(subprocess.check_output(["ip", "-j", "link", "show"]))
+    if [(link["ifname"], link["operstate"]) for link in interfaces] != [("lo", "DOWN")]:
         raise SystemExit("请用 unshare -n -- python3 <本文件> 在仅有未启用 lo 的网络空间中运行")
     print("network interfaces: lo (down); GPU visibility disabled")
     with tempfile.TemporaryDirectory() as tmp:
