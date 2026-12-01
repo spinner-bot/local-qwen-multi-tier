@@ -37,6 +37,9 @@ function logout(reason="") {
   el("runtime").textContent = "";
   resetExport();
   resetMemoryExport();
+  resetMemoryImport();
+  el("memory-import").reset();
+  el("memory-import-menu").open = false;
   resetImport();
   projectPage = [];
   projectSequence++;
@@ -832,6 +835,74 @@ async function saveDownload(response, filename, signal) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 }
+let memoryImport = null;
+function resetMemoryImport() {
+  memoryImport = null;
+  el("memory-apply").hidden = true;
+  el("memory-review").hidden = true;
+  el("memory-review").textContent = "";
+}
+el("memory-file").onchange = resetMemoryImport;
+function showMemoryReview(text) {
+  el("memory-review").hidden = false;
+  el("memory-review").textContent = text;
+}
+function reviewText(result) {
+  const lines = ["将新增 "+result.missing+" 条，内容相同 "+result.same+" 条，保留已有冲突值 "+result.conflicts+" 条。"];
+  const scope = project => project ? "项目 "+JSON.stringify(project) : "个人";
+  for (const item of result.conflict_items) lines.push("冲突 · "+scope(item.project)+" · "+JSON.stringify(item.key));
+  if (result.conflicts > result.conflict_items.length) lines.push("仅列出前 "+result.conflict_items.length+" 个冲突。");
+  if (result.over_limit_scopes) {
+    lines.push("有 "+result.over_limit_scopes+" 个范围超过每范围 "+result.scope_limit+" 条的额度。");
+    for (const item of result.over_limit_items) {
+      lines.push(scope(item.project)+" · 已有 "+item.existing+" 条，待新增 "+item.missing+" 条");
+    }
+  }
+  return lines.join("\n");
+}
+function memoryImportError(error) {
+  return [404,405].includes(error.status) ? "当前网关不支持记忆文件恢复，请升级网关。" : error.message;
+}
+form("memory-import", async () => {
+  const file = el("memory-file").files[0];
+  if (!file) return;
+  resetMemoryImport();
+  showMemoryReview("正在预览 "+file.name+"…");
+  try {
+    const result = await api("/api/memories/import", "POST", file);
+    if (!result || !/^[0-9a-f]{64}$/.test(result.revision) || typeof result.can_apply !== "boolean") {
+      throw new Error("网关没有返回可用的记忆预览。");
+    }
+    showMemoryReview(reviewText(result));
+    if (result.can_apply && result.missing) {
+      memoryImport = {file, revision:result.revision, key:crypto.randomUUID()};
+      el("memory-apply").hidden = false;
+    }
+  } catch (error) {
+    if (!(error instanceof LoginChanged)) showMemoryReview(memoryImportError(error));
+  }
+});
+el("memory-apply").onclick = () => action(async () => {
+  const attempt = memoryImport;
+  if (!attempt || attempt.file !== el("memory-file").files[0]) return;
+  try {
+    const query = new URLSearchParams({mode:"apply",revision:attempt.revision});
+    const result = await api("/api/memories/import?"+query, "POST", attempt.file, {"Idempotency-Key":attempt.key});
+    if (result.revision !== attempt.revision || !Number.isInteger(result.added)) throw new Error("网关未确认恢复结果。");
+    resetMemoryImport();
+    const summary = "已新增 "+result.added+" 条，内容相同 "+result.same+" 条，保留已有冲突值 "+result.conflicts+" 条。";
+    showMemoryReview(summary);
+    try {
+      await listMemories();
+    } catch (refreshError) {
+      if (!(refreshError instanceof LoginChanged)) showMemoryReview(summary+" 记忆列表暂时无法刷新。");
+    }
+  } catch (error) {
+    if (error instanceof LoginChanged) return;
+    if ([409,412,422].includes(error.status)) resetMemoryImport();
+    showMemoryReview(memoryImportError(error) + (memoryImport ? " 可再次确认以取回同一次操作结果。" : ""));
+  }
+});
 let memoryExportController = null;
 function resetMemoryExport() {
   memoryExportController?.abort();

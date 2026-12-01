@@ -10,13 +10,15 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.concurrency import run_in_threadpool
-from starlette.requests import ClientDisconnect
 from starlette.responses import JSONResponse, StreamingResponse
 
+from .import_upload import received_upload, validate_upload
 from .memory_export import write_memories
+from .memory_import import InvalidMemoryFile, staged_memories
+from .memory_restore import ReviewChanged, RestoreCapacity, RestoreConflict, SCOPE_LIMIT
 from .protocol import MAX_MESSAGE_CHARS, Completion
 from .store import (ForkConflict, ForkDeleted, ImportConflict, ImportDeleted, MemoryChanged, MemoryFull,
-                    SessionChanged, TitleChanged, memory_revision)
+                    SessionChanged, TitleChanged, memory_revision, preview_memory_import)
 from .transcript import write_transcript
 from .transcript_import import InvalidTranscript, staged_transcript
 from .usage import token_usage
@@ -153,17 +155,9 @@ def workspace_router(accounts, identity, open_completion, tiers, *, import_max_b
                  openapi_extra={"requestBody":{"required":True,"content":{"application/json":{"schema":{"type":"object"}}}}})
     async def import_session(request: Request, response: Response, model: str | None = Query(None, max_length=100),
                              user=Depends(identity), store=Depends(space), request_key: RequestKey = ""):
-        if request.headers.get("content-type", "").partition(";")[0].strip().lower() != "application/json":
-            raise HTTPException(415, "请选择工作台导出的 JSON 会话文件")
+        detail = validate_upload(request, import_max_bytes, "会话")
         if model is not None:
             permit_model(model, user)
-        detail = f"会话导入超过服务器的 {import_max_bytes} 字节上限"
-        length = request.headers.get("content-length")
-        if length is not None:
-            if not length.isascii() or not length.isdigit() or len(length) > 20:
-                raise HTTPException(400, "无效的文件长度")
-            if int(length) > import_max_bytes:
-                raise HTTPException(413, detail)
 
         def restore(source, digest):
             with staged_transcript(source) as (meta, rows):
@@ -171,20 +165,9 @@ def workspace_router(accounts, identity, open_completion, tiers, *, import_max_b
                 permit_model(tier, identity(request))
                 return store.import_session(meta, rows, tier, digest, request_key)
 
-        with tempfile.TemporaryFile() as source:
-            digest = hashlib.sha256()
-            size = 0
+        async with received_upload(request, import_max_bytes, detail) as (source, digest):
             try:
-                async for block in request.stream():
-                    size += len(block)
-                    if size > import_max_bytes:
-                        raise HTTPException(413, detail)
-                    if block:
-                        digest.update(block)
-                        await run_in_threadpool(source.write, block)
-                restored, created = await run_in_threadpool(restore, source, digest.hexdigest())
-            except ClientDisconnect:
-                raise HTTPException(400, "导入连接已断开") from None
+                restored, created = await run_in_threadpool(restore, source, digest)
             except InvalidTranscript as exc:
                 raise HTTPException(422, str(exc)) from None
             except ImportConflict as exc:
@@ -347,6 +330,36 @@ def workspace_router(accounts, identity, open_completion, tiers, *, import_max_b
             await persist(save, answer, reason, measured)
             return {"role":"assistant","content":answer, **turn_metadata(omitted, reason, context, measured)}
 
+    @router.post("/memories/import",
+                 openapi_extra={"requestBody": {"required": True, "content": {"application/json": {"schema": {"type": "object"}}}}})
+    async def import_memories(request: Request, response: Response, mode: Literal["preview", "apply"] = "preview",
+                              revision: str | None = Query(None, pattern=r"^[0-9a-f]{64}$"),
+                              request_key: RequestKey = "", user=Depends(identity)):
+        detail = validate_upload(request, import_max_bytes, "记忆")
+        if mode == "apply" and (not revision or not request_key):
+            raise HTTPException(422, "确认恢复需要预览 revision 和 Idempotency-Key")
+        def process(source, digest):
+            with staged_memories(source) as staged:
+                identity(request)
+                if mode == "preview":
+                    result = preview_memory_import(accounts.workspace_path(user), staged, user.id, digest)
+                    identity(request)
+                    return result
+                return accounts.workspace(user).restore_memories(staged, user.id, digest, revision, request_key,
+                                                               lambda: identity(request))
+
+        async with received_upload(request, import_max_bytes, detail) as (source, digest):
+            try:
+                result = await run_in_threadpool(process, source, digest)
+            except InvalidMemoryFile as exc:
+                raise HTTPException(422, str(exc)) from None
+            except ReviewChanged as exc:
+                raise HTTPException(412, str(exc)) from None
+            except (RestoreCapacity, RestoreConflict) as exc:
+                raise HTTPException(409, str(exc)) from None
+        response.headers["Cache-Control"] = "private, no-store"
+        return result
+
     @router.get("/memories/export", response_class=StreamingResponse,
                 responses={200: {"content": {"application/json": {"schema": {"type": "object"}}}}})
     def export_memories(store=Depends(space)):
@@ -360,7 +373,7 @@ def workspace_router(accounts, identity, open_completion, tiers, *, import_max_b
     @router.put("/memories")
     def save(body: Memory, expected: ExpectedRevision = None, store=Depends(space)):
         try:
-            store.remember(body.key, body.value, body.project, expected=expected, limit=32)
+            store.remember(body.key, body.value, body.project, expected=expected, limit=SCOPE_LIMIT)
         except MemoryChanged as exc:
             raise HTTPException(412, str(exc)) from exc
         except MemoryFull as exc:

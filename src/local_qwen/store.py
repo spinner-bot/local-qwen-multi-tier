@@ -11,8 +11,9 @@ from itertools import chain
 from pathlib import Path
 from typing import Iterator
 
+from .memory_restore import compare_memories, commit_memories
 from .usage import record_completion, usage_report
-from .workspace_schema import ensure_workspace_schema
+from .workspace_schema import OBJECTS, ensure_workspace_schema
 
 
 def _now() -> str:
@@ -25,6 +26,24 @@ def database_busy(error: sqlite3.Error) -> bool:
 
 def readonly(path: Path, *, timeout: float = 5) -> sqlite3.Connection:
     return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=timeout)
+
+
+def preview_memory_import(path, staged, owner, digest):
+    """Inspect a committed workspace without creating or migrating it just to preview."""
+    try:
+        path.stat()
+    except FileNotFoundError:
+        connection = sqlite3.connect(":memory:")
+    else:
+        connection = readonly(path)
+    with closing(connection) as db:
+        db.execute("ATTACH DATABASE ? AS incoming", (str(staged),))
+        db.execute("BEGIN")
+        tables = {row[0] for row in db.execute("SELECT name FROM main.sqlite_master WHERE type='table'")}
+        for name in ("memories", "project_memories"):
+            if name not in tables:
+                db.execute(OBJECTS[name].replace("CREATE TABLE", "CREATE TEMP TABLE", 1))
+        return compare_memories(db, owner, digest)
 
 
 def read_session_head(db, session_id):
@@ -450,6 +469,11 @@ class ConversationStore:
                                        (project, key)).rowcount)
             cursor = db.execute("DELETE FROM memories WHERE key = ?", (key,))
         return cursor.rowcount > 0
+
+    def restore_memories(self, staged, owner, digest, expected, request_key, authorize):
+        with self._connect() as db:
+            db.execute("ATTACH DATABASE ? AS incoming", (str(staged),))
+            return commit_memories(db, owner, digest, expected, request_key, _now(), authorize)
 
     @contextmanager
     def memory_snapshot(self):

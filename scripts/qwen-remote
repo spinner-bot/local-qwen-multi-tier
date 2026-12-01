@@ -403,6 +403,52 @@ def import_session(api, args):
     emit({**session,"request_key":key} if args.json else session["id"], args.json)
 
 
+def import_memories(api, args):
+    path = "/api/memories/import"
+    key = None
+    if args.apply is not None:
+        path += "?" + urlencode({"mode": "apply", "revision": args.apply})
+        key = args.request_key or uuid.uuid4().hex
+    elif args.request_key is not None:
+        raise ValueError("--request-key 用于已预览的 --apply 提交")
+    with args.file.open("rb") as source:
+        if key:
+            print("确认恢复请求键（同一文件和 revision 重试时使用 --request-key）", key, file=sys.stderr)
+        try:
+            with api.open(path, "POST", source, key) as response:
+                if response.status != 200 or response.headers.get_content_type() != "application/json":
+                    raise ValueError("网关没有返回记忆恢复结果")
+                result = json.load(response)
+        except GatewayError as exc:
+            if exc.status in (404, 405):
+                raise ValueError("当前网关不支持记忆文件恢复，请升级网关") from None
+            raise
+    if (not isinstance(result, dict) or not isinstance(result.get("revision"), str)
+            or len(result["revision"]) != 64 or type(result.get("can_apply")) is not bool
+            or any(type(result.get(k)) is not int for k in ("missing", "same", "conflicts", "over_limit_scopes"))
+            or not isinstance(result.get("conflict_items"), list) or not isinstance(result.get("over_limit_items"), list)
+            or (key and (result["revision"] != args.apply or type(result.get("added")) is not int))):
+        raise ValueError("网关未确认记忆恢复结果，请核对后重试")
+    if key:
+        result["request_key"] = key
+    if args.json:
+        emit(result, True)
+        return
+    if key:
+        print("已新增", result["added"], "条记忆")
+    else:
+        print("将新增", result["missing"], "条记忆")
+    print("相同", result["same"], "条，保留已有冲突值", result["conflicts"], "条")
+    for item in result["conflict_items"]:
+        print("冲突范围与名称", json.dumps([item["project"], item["key"]], ensure_ascii=False))
+    if not result["can_apply"]:
+        print("超出范围额度的项目或个人范围共", result["over_limit_scopes"], "个")
+        for item in result["over_limit_items"]:
+            print("范围", json.dumps(item["project"], ensure_ascii=False), "已有", item["existing"], "待新增", item["missing"])
+    elif not key:
+        print("确认恢复时加 --apply", result["revision"])
+
+
 def export_session(api, args):
     file_format = "json" if args.json else "txt"
     media = "application/json" if args.json else "text/plain"
@@ -489,6 +535,10 @@ def main():
     export = sub.add_parser("export", help="下载单个会话全部已保存的消息")
     export.add_argument("session")
     export.add_argument("--output", type=Path, help="另存为新文件，省略时写到标准输出")
+    memory_import = sub.add_parser("import-memories", help="预览记忆 JSON 并恢复缺失条目")
+    memory_import.add_argument("file", type=Path, help="工作台导出的第 1 版记忆文件")
+    memory_import.add_argument("--apply", metavar="REVISION", help="确认应用指定的预览版本")
+    memory_import.add_argument("--request-key", help="重试同一次确认时使用原键")
     memories_file = sub.add_parser("export-memories", help="下载个人和全部项目的显式记忆（JSON）")
     memories_file.add_argument("--output", type=Path, help="另存为新文件，省略时写到标准输出")
     chat = sub.add_parser("chat")
@@ -644,6 +694,8 @@ def main():
             import_session(api, args)
         elif args.cmd == "export":
             export_session(api, args)
+        elif args.cmd == "import-memories":
+            import_memories(api, args)
         elif args.cmd == "export-memories":
             try:
                 download_file(api, "/api/memories/export", "application/json", args.output)
