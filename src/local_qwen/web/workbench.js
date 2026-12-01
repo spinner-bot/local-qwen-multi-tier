@@ -425,7 +425,7 @@ function resetFork() {
   el("fork-model").replaceChildren();
   el("fork-error").hidden = true;
 }
-el("open-fork").onclick = () => action(async () => {
+async function showForkDialog() {
   const source = state.session.id;
   const models = (await api("/v1/models")).data;
   if (!models.length) { notice("当前账号尚未分配可用于续聊的模型。"); return; }
@@ -436,9 +436,11 @@ el("open-fork").onclick = () => action(async () => {
   select.value = preferred.id;
   el("fork-error").hidden = true;
   el("fork-dialog").showModal();
-  // The generic action handler re-enables form controls when this lookup returns.
-  queueMicrotask(() => select.focus());
-});
+}
+el("open-fork").onclick = async () => {
+  await action(showForkDialog);
+  if (el("fork-dialog").open) el("fork-model").focus();
+};
 el("fork-cancel").onclick = () => el("fork-dialog").close();
 el("fork-dialog").oncancel = event => { if (state.busy) event.preventDefault(); };
 form("fork", async () => {
@@ -450,7 +452,7 @@ form("fork", async () => {
     const branch = await api("/api/sessions/"+source+"/fork", "POST", {model}, {"Idempotency-Key":forkAttempt.key});
     await list(false, "");
     await openSession(branch.id, null, true);
-    el("prompt").focus();
+    setTimeout(() => { if (state.session?.id === branch.id) el("prompt").focus(); }, 0);
   } catch (error) {
     if (!el("fork-dialog").open) throw error;
     el("fork-error").textContent = error.message;
