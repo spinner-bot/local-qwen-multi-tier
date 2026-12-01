@@ -6,7 +6,7 @@ from pathlib import Path
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse, Response
 
@@ -19,6 +19,7 @@ from .http_limits import RequestLimits
 from .turn_stream import OwnedStream
 from .workspace_api import workspace_router
 from .scheduler import Capacity, Scheduler
+from .store import session_head
 
 
 def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_port=8129):
@@ -69,10 +70,16 @@ def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_
     async def health():
         return {"status": "ok"}
 
+    def selected_session(session_id: str | None = Query(None, min_length=1, max_length=64),
+                         user=Depends(identity)):
+        if session_id is None:
+            return {}
+        return {"session": session_head(accounts.workspace_path(user), session_id)}
+
     @app.get("/api/status")
-    async def status(response: Response, user=Depends(identity)):
+    async def status(response: Response, user=Depends(identity), selected=Depends(selected_session)):
         response.headers["Cache-Control"] = "private, no-store"
-        return {"user": user.name, "user_limit": user.concurrency, **scheduler.status(user.id)}
+        return {"user": user.name, "user_limit": user.concurrency, **scheduler.status(user.id), **selected}
 
     @app.get("/v1/models")
     async def models(user=Depends(identity)):

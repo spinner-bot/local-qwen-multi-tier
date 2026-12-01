@@ -105,7 +105,10 @@ class Accounts:
         return [{"name":name,"enabled":bool(enabled),"models":json.loads(models) if models else None,
                  "concurrency":limit} for name,enabled,models,limit in rows]
 
-    def workspace(self, account: Account) -> ConversationStore:
+    def workspace_path(self, account: Account) -> Path:
         if not re.fullmatch("[a-f0-9]{32}", account.id):
             raise ValueError("用户 ID 无效")
-        return ConversationStore(self.root / "users" / account.id / "chat.sqlite3")
+        return self.root / "users" / account.id / "chat.sqlite3"
+
+    def workspace(self, account: Account) -> ConversationStore:
+        return ConversationStore(self.workspace_path(account))

@@ -98,7 +98,8 @@ def main():
     p.add_argument("--json", action="store_true", help="输出 JSON")
     sub = p.add_subparsers(dest="cmd",required=True)
     sub.add_parser("models")
-    sub.add_parser("status")
+    status_parser = sub.add_parser("status")
+    status_parser.add_argument("--session", help="同时检查此会话的最新已提交消息编号")
     sessions = sub.add_parser("sessions")
     sessions.add_argument("--offset",type=int,default=0)
     sessions.add_argument("--search", default="", help="通过标题、项目或正文查找会话")
@@ -131,12 +132,21 @@ def main():
             rows = api.call("/v1/models")["data"]
             emit(rows if args.json else [[r["id"]] for r in rows],args.json)
         elif args.cmd == "status":
-            status = api.call("/api/status")
+            path = "/api/status"
+            if args.session:
+                path += "?" + urlencode({"session_id": args.session})
+            status = api.call(path)
             if args.json:
                 emit(status, True)
             else:
                 requests = status.pop("requests", [])
+                session = status.pop("session", None)
                 emit(list(status.items()), False)
+                if args.session:
+                    if session is None:
+                        print("会话不存在")
+                    else:
+                        print(f"会话 {session['id']}  最新消息 {session['latest_id']}  {session['title']}")
                 for row in requests:
                     stage = {"loading": "正在加载", "running": "运行中"}.get(row["state"])
                     if row["state"] == "queued":

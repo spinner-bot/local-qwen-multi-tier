@@ -11,14 +11,12 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .store import readonly
+
 
 ACCOUNTS = "accounts.sqlite3"
 MANIFEST = "manifest.json"
 FORMAT = "local-qwen-workspaces/1"
-
-
-def readonly(path):
-    return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
 
 
 def check_database(path):

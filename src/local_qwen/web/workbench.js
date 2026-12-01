@@ -1,6 +1,6 @@
 "use strict";
 const el = id => document.getElementById(id);
-const state = {token:"", session:null, sessions:[], query:"", before:null, after:null, busy:false, abort:null, timer:null, awaitingText:false, retry:null};
+const state = {token:"", session:null, sessions:[], query:"", before:null, after:null, lastMessage:0, epoch:0, busy:false, abort:null, timer:null, awaitingText:false, retry:null};
 let noticeTimer;
 
 function notice(message) {
@@ -10,10 +10,11 @@ function notice(message) {
   noticeTimer = setTimeout(() => el("notice").hidden = true, 8000);
 }
 function logout() {
+  state.epoch++;
   clearTimeout(state.timer);
   state.timer = null;
   if (state.abort) state.abort.abort();
-  Object.assign(state, {token:"", session:null, sessions:[], query:"", before:null, after:null, retry:null});
+  Object.assign(state, {token:"", session:null, sessions:[], query:"", before:null, after:null, lastMessage:0, retry:null});
   el("workspace").hidden = el("logout").hidden = true;
   el("login").hidden = false;
   el("runtime").textContent = "";
@@ -45,6 +46,7 @@ async function api(path, method="GET", data) {
 async function action(job) {
   if (state.busy) return;
   state.busy = true;
+  state.epoch++;
   const controls = document.querySelectorAll("button:not(#cancel), select, input, textarea");
   controls.forEach(item => item.disabled = true);
   try { await job(); }
@@ -69,10 +71,13 @@ function form(id, job) {
 async function refreshStatus() {
   const token = state.token;
   const controller = state.abort;
-  const s = await api("/api/status");
+  const id = !state.busy && !document.hidden && state.session ? state.session.id : null;
+  const epoch = state.epoch;
+  const s = await api(id ? "/api/status?session_id="+encodeURIComponent(id) : "/api/status");
   if (!token || token !== state.token) return;
   const load = s.loading ? "加载 "+s.loading : (s.model || "模型待机");
   el("runtime").textContent = s.user+" · "+load+(s.waiting ? " · 等待 "+s.waiting : "");
+  if (id && ownsView(id, epoch) && "session" in s) await followSession(id, epoch, s.session);
   if (!controller || controller !== state.abort || !state.awaitingText || !state.session) return;
   const request = (s.requests || []).find(row => row.session_id === state.session.id);
   if (!request) return;
@@ -80,7 +85,7 @@ async function refreshStatus() {
                   running:"模型已就绪，等待首段回答"};
   el("pending").textContent = stages[request.state]+" · 已用 "+request.elapsed_seconds+" 秒";
 }
-function pollStatus(interval) {
+function pollStatus(interval, firstDelay=interval) {
   clearTimeout(state.timer);
   const tick = async () => {
     const timer = state.timer;
@@ -90,8 +95,11 @@ function pollStatus(interval) {
       if (state.timer === timer && state.token) state.timer = setTimeout(tick, interval);
     }
   };
-  if (state.token) state.timer = setTimeout(tick, interval);
+  if (state.token) state.timer = setTimeout(tick, firstDelay);
 }
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && state.token && !state.busy) pollStatus(5000, 0);
+});
 function renderSessions() {
   el("sessions").replaceChildren(...state.sessions.map(s => {
     const item = button(s.title || ("新会话 · "+s.tier.toUpperCase()), () => openSession(s.id, s.match_id));
@@ -152,10 +160,17 @@ async function listMemories() {
     return item;
   }));
 }
-async function historyPage(id, direction="", cursor=null) {
+function historyData(id, direction="", cursor=null) {
   const params = new URLSearchParams({limit:"40"});
   if (direction) params.set(direction, cursor);
-  const page = await api("/api/sessions/"+id+"/history?"+params);
+  return api("/api/sessions/"+id+"/history?"+params);
+}
+function historyButtons() {
+  el("older").hidden = !state.before;
+  el("newer").hidden = el("latest").hidden = !state.after;
+  el("history-nav").hidden = !state.before && !state.after;
+}
+function showHistory(page, direction="", cursor=null) {
   const rows = page.messages;
   const history = el("messages");
   const first = history.firstElementChild;
@@ -169,10 +184,12 @@ async function historyPage(id, direction="", cursor=null) {
   else if (direction === "after") history.append(fragment);
   else history.replaceChildren(fragment);
   if (direction !== "after") state.before = rows.length && page.has_older ? rows[0].id : null;
-  if (direction !== "before") state.after = rows.length && page.has_newer ? rows[rows.length-1].id : null;
-  el("older").hidden = !state.before;
-  el("newer").hidden = el("latest").hidden = !state.after;
-  el("history-nav").hidden = !state.before && !state.after;
+  if (direction !== "before") {
+    if (rows.length) state.lastMessage = rows[rows.length-1].id;
+    else if (direction !== "after") state.lastMessage = 0;
+    state.after = page.has_newer && rows.length ? state.lastMessage : null;
+  }
+  historyButtons();
   if (direction === "before" && first) history.scrollTop += first.getBoundingClientRect().top-top;
   else if (direction === "after" || direction === "through") {
     const target = direction === "after" ? firstAdded : history.querySelector("mark");
@@ -181,15 +198,82 @@ async function historyPage(id, direction="", cursor=null) {
       history.scrollTop += target.getBoundingClientRect().top-history.getBoundingClientRect().top-offset;
     }
   } else history.scrollTop = history.scrollHeight;
+}
+async function historyPage(id, direction="", cursor=null) {
+  const page = await historyData(id, direction, cursor);
+  showHistory(page, direction, cursor);
   return page;
 }
+function ownsView(id, epoch) {
+  return state.epoch === epoch && state.session && state.session.id === id;
+}
+function followingLatest() {
+  const history = el("messages");
+  return history.scrollHeight-history.scrollTop-history.clientHeight < 40;
+}
+async function followSession(id, epoch, head) {
+  if (!head) {
+    closeConversation(true);
+    state.sessions = state.sessions.filter(row => row.id !== id);
+    renderSessions();
+    el("no-matches").hidden = !state.query || state.sessions.length > 0;
+    notice("此会话已在其他终端删除。");
+    return;
+  }
+  if (state.session.title !== head.title) {
+    state.session.title = head.title;
+    const listed = state.sessions.find(row => row.id === id);
+    if (listed) listed.title = head.title;
+    el("title").textContent = head.title || "新会话";
+    renderSessions();
+  }
+  if (head.latest_id < state.lastMessage) {
+    const page = await historyData(id);
+    if (ownsView(id, epoch)) showHistory(page);
+    return;
+  }
+  const provisional = el("messages").querySelector("[data-provisional]");
+  if (state.after || (head.latest_id === state.lastMessage && !provisional)) return;
+  if (!provisional && !followingLatest()) {
+    state.after = state.lastMessage;
+    historyButtons();
+    return;
+  }
+  await syncMessages(id, epoch);
+}
+async function syncMessages(id, epoch) {
+  const after = state.lastMessage;
+  const page = await api("/api/sessions/"+id+"?after="+after+"&limit=40");
+  if (!ownsView(id, epoch) || state.lastMessage !== after) return;
+  const tail = page.has_more ? await historyData(id) : null;
+  if (!ownsView(id, epoch) || state.lastMessage !== after) return;
+  const history = el("messages");
+  const provisional = history.querySelectorAll("[data-provisional]");
+  const follow = followingLatest();
+  if (!provisional.length && !follow) {
+    state.after = after;
+    historyButtons();
+    return;
+  }
+  if (tail) {
+    showHistory(tail);
+    return;
+  }
+  const fragment = document.createDocumentFragment();
+  for (const row of page.messages) message(row, fragment);
+  provisional.forEach(node => node.remove());
+  history.append(fragment);
+  if (page.messages.length) state.lastMessage = page.messages[page.messages.length-1].id;
+  if (follow) history.scrollTop = history.scrollHeight;
+}
 async function openSession(id, match=null) {
-  const same = state.session && state.session.id === id;
+  const switching = state.session && state.session.id !== id;
   const detail = await historyPage(id, match ? "through" : "", match);
   state.session=detail;
   el("title").textContent=detail.title || "新会话";
   el("context").textContent=[detail.tier.toUpperCase(),detail.project].filter(Boolean).join(" · ");
-  if (!same) el("prompt").value="";
+  if (switching) el("prompt").value="";
+  el("send").hidden=false; el("pending").textContent="";
   el("scope").replaceChildren(new Option("个人",""));
   if (detail.project) el("scope").add(new Option(detail.project,detail.project));
   el("key").value=el("value").value="";
@@ -230,13 +314,20 @@ form("save",async () => {
   await api("/api/memories","PUT",{key:el("key").value,value:el("value").value,project:el("scope").value});
   el("key").value=el("value").value=""; await listMemories();
 });
+function closeConversation(preserveDraft) {
+  state.session=null; state.retry=null; state.lastMessage=0;
+  el("messages").replaceChildren();
+  el("title").textContent="选择或新建会话"; el("context").textContent="";
+  el("history-nav").hidden=el("remove").hidden=el("send").hidden=true;
+  if (!preserveDraft) el("prompt").value="";
+  el("compose").hidden=!el("prompt").value;
+  el("pending").textContent=el("compose").hidden ? "" : "原会话已删除，可在新会话继续这份草稿。";
+  state.before=state.after=null;
+}
 el("remove").onclick=() => action(async () => {
   if (!confirm("删除此会话和全部消息？")) return;
   await api("/api/sessions/"+state.session.id,"DELETE");
-  state.session=null; el("messages").replaceChildren();
-  el("title").textContent="选择或新建会话"; el("context").textContent="";
-  el("history-nav").hidden=el("compose").hidden=el("remove").hidden=true;
-  state.before=state.after=null;
+  closeConversation(false);
   el("scope").replaceChildren(new Option("个人",""));
   el("key").value=el("value").value="";
   await list(); await listMemories();
@@ -298,10 +389,12 @@ form("compose",async () => {
       if (follow) history.scrollTop=history.scrollHeight;
     });
     committed=true;
+    question.dataset.provisional = preview.dataset.provisional = "";
     preview.removeAttribute("aria-busy");
     el("prompt").value="";
     state.retry=null;
     if (answer.omitted_history_turns) notice("本次回答少带入了 "+answer.omitted_history_turns+" 轮较早对话，历史记录已保留。");
+    await syncMessages(id, state.epoch);
     await list();
     const current=state.sessions.find(session => session.id === id);
     if (current && state.session && state.session.id === id) {

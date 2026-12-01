@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 import uuid
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
@@ -10,6 +10,23 @@ from typing import Iterator
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="microseconds")
+
+
+def readonly(path: Path) -> sqlite3.Connection:
+    return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+
+
+def session_head(path: Path, session_id: str) -> dict | None:
+    if not path.is_file():
+        return None
+    with closing(readonly(path)) as db:
+        db.row_factory = sqlite3.Row
+        row = db.execute(
+            """SELECT s.id, s.title,
+                      COALESCE((SELECT MAX(id) FROM messages WHERE session_id=s.id), 0) AS latest_id
+               FROM sessions AS s WHERE s.id=?""", (session_id,)
+        ).fetchone()
+    return dict(row) if row else None
 
 
 class ConversationStore:

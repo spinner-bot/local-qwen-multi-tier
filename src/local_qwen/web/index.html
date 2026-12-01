@@ -13,7 +13,7 @@
 <main class="conversation"><div class="title"><div><small id="context"></small><h1 id="title">选择或新建会话</h1></div><button id="remove" hidden>删除会话</button></div>
 <div id="history-nav" role="group" aria-label="对话记录翻页" hidden><button type="button" id="older">更早消息</button><button type="button" id="newer">较新消息</button><button type="button" id="latest">回到最新</button></div>
 <div id="messages" role="log" aria-label="对话记录"></div>
-<form id="compose" hidden><label for="prompt">消息</label><textarea id="prompt" rows="3" maxlength="24000" required></textarea><div class="actions"><span id="pending" role="status"></span><button type="button" id="cancel" hidden>停止等待</button><button class="primary">发送</button></div></form></main>
+<form id="compose" hidden><label for="prompt">消息</label><textarea id="prompt" rows="3" maxlength="24000" required></textarea><div class="actions"><span id="pending" role="status"></span><button type="button" id="cancel" hidden>停止等待</button><button id="send" class="primary">发送</button></div></form></main>
 <section id="notes"><h2>记忆</h2><label>适用范围<select id="scope"><option value="">个人</option></select></label>
 <div id="memories"></div><form id="save"><label>名称<input id="key" maxlength="100" required></label><label>内容<textarea id="value" maxlength="2000" rows="3" required></textarea></label><button>保存记忆</button></form></section></div>
 <p id="notice" role="alert" hidden></p>
