@@ -242,27 +242,31 @@ def workspace_router(accounts, identity, open_completion, tiers, *, import_max_b
             raise HTTPException(404, "会话或消息不存在")
         return page
 
+    def file_response(filename, media_type, write, *args):
+        with ExitStack() as files:
+            archive = files.enter_context(tempfile.SpooledTemporaryFile(max_size=256 * 1024, mode="w+b"))
+            write(archive, *args)
+            size = archive.tell()
+            archive.seek(0)
+            resources = AsyncExitStack()
+            response = OwnedStream(iter(lambda: archive.read(128 * 1024), b""), resources, media_type=media_type)
+            response.headers.update({"Content-Disposition": f'attachment; filename="{filename}"',
+                                     "Cache-Control": "private, no-store", "Content-Length": str(size),
+                                     "X-Content-Type-Options": "nosniff"})
+            resources.callback(files.pop_all().close)
+            return response
+
     @router.get("/sessions/{sid}/export", response_class=StreamingResponse,
                 responses={200: {"content": {"text/plain": {"schema": {"type": "string"}},
                                              "application/json": {"schema": {"type": "object"}}}}})
     def export_session(sid: str, file_format: Literal["txt", "json"] = Query("txt", alias="format"),
                        store=Depends(space)):
-        with ExitStack() as files, store.transcript(sid) as snapshot:
+        with store.transcript(sid) as snapshot:
             if snapshot is None:
                 raise HTTPException(404, "会话不存在")
-            archive = files.enter_context(tempfile.SpooledTemporaryFile(max_size=256 * 1024, mode="w+b"))
-            write_transcript(archive, *snapshot, file_format)
-            size = archive.tell()
-            archive.seek(0)
-            resources = AsyncExitStack()
-            media = "text/plain" if file_format == "txt" else "application/json"
-            response = OwnedStream(iter(lambda: archive.read(128 * 1024), b""), resources, media_type=media)
             name = re.sub(r"[^a-zA-Z0-9_-]", "_", sid)[:64]
-            response.headers.update({"Content-Disposition": f'attachment; filename="qwen-{name}.{file_format}"',
-                                     "Cache-Control":"private, no-store", "Content-Length":str(size),
-                                     "X-Content-Type-Options":"nosniff"})
-            resources.callback(files.pop_all().close)
-            return response
+            media = "text/plain" if file_format == "txt" else "application/json"
+            return file_response(f"qwen-{name}.{file_format}", media, write_transcript, *snapshot, file_format)
 
     @router.delete("/sessions/{sid}", status_code=204)
     async def remove(sid: str, user=Depends(identity), store=Depends(space)):
