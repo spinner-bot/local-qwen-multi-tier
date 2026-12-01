@@ -26,11 +26,20 @@ def _stamp(info):
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
+def _open_regular(path):
+    # O_NONBLOCK also lets a misplaced FIFO be diagnosed without waiting for a writer.
+    handle = os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb")
+    if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+        handle.close()
+        raise ValueError("需要普通文件")
+    return handle
+
+
 def _baseline(path, stamps):
-    with path.open("rb") as handle:
+    with _open_regular(path) as handle:
         info = os.fstat(handle.fileno())
         stamps[path] = _stamp(info)
-        if not stat.S_ISREG(info.st_mode) or info.st_size > 4096:
+        if info.st_size > 4096:
             raise ValueError("下载记录无效")
         lines = handle.read(4097).decode("utf-8").splitlines()
     if len(lines) < 2 or not re.fullmatch("[0-9a-f]{40}", lines[0]):
@@ -56,9 +65,7 @@ def _inspect(root, cache, name, revision, stamps):
         result.update(status="unverified", detail="文件与权重索引的下载版本不同")
         return result, payload
     try:
-        if not stat.S_ISREG(path.stat().st_mode):
-            raise ValueError("需要普通文件")
-        with path.open("rb") as handle:
+        with _open_regular(path) as handle:
             info = os.fstat(handle.fileno())
             stamps[path] = _stamp(info)
             digest = hashlib.sha256() if len(expected) == 64 else hashlib.sha1()
@@ -116,9 +123,12 @@ def audit_model_dir(root: Path) -> dict:
         errors.append("权重索引未通过摘要核验，无法确定分片集合")
     optional = [name for name in OPTIONAL if (root / name).exists()
                 or (cache / (name + ".metadata")).exists()]
+    shard_names = set(shards)
     for name in dict.fromkeys([*REQUIRED, *optional, *shards]):
         if name != INDEX:
-            check(name, index.get("revision"))
+            item, _ = check(name, index.get("revision"))
+            if name in shard_names and item["status"] == "verified" and not item["bytes_read"]:
+                item.update(status="invalid", detail="索引引用的分片为空")
 
     # Check earlier shards and baselines again after reading the final shard.
     for item, stamps in tracked:
