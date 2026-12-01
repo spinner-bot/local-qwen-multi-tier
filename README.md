@@ -40,7 +40,8 @@ scripts/qwen-remote sessions --search '误差系数'
 scripts/qwen-remote chat --session <会话ID> --prompt '继续刚才的话题'
 scripts/qwen-remote chat --stream --session <会话ID> --prompt '逐步解释结果'
 scripts/qwen-remote history <会话ID>
-branch=$(scripts/qwen-remote fork <源会话ID> --model l2)  # 把已保存的对话交给 L2
+read -r -p '输入已有会话 ID：' source_session
+branch=$(scripts/qwen-remote fork "$source_session" --model l2)  # 把已保存的对话交给 L2
 scripts/qwen-remote chat --session "$branch" --stream
 scripts/qwen-remote export <会话ID> --output 对话.txt
 scripts/qwen-remote --json export <会话ID> --output 对话.json
