@@ -16,9 +16,11 @@ class Unavailable(RuntimeError):
 
 def gpu_groups():
     """Return the permitted devices in each physical four-card group."""
-    allowed = set(os.environ.get("LLM_GPU_POOL", "0,1,2,3,4,5,6,7").split(","))
-    return [tuple(str(i) for i in group if str(i) in allowed)
-            for group in (range(4), range(4, 8))]
+    pool = os.environ.get("LLM_GPU_POOL")
+    allowed = set(pool.split(",")) if pool is not None else None
+    groups = (REPO_ROOT / "config/gpu-groups").read_text().splitlines()
+    return [tuple(card for card in line.split() if allowed is None or card in allowed)
+            for line in groups if line.strip()]
 
 
 class Backend:
