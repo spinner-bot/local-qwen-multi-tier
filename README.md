@@ -60,7 +60,7 @@ scripts/qwen-remote sessions
 scripts/qwen-remote sessions --search '误差系数'
 scripts/qwen-remote rename <会话ID> '实验复核记录'
 scripts/qwen-remote chat --session <会话ID> --prompt '继续刚才的话题'
-scripts/qwen-remote chat --stream --session <会话ID> --prompt '逐步解释结果'
+scripts/qwen-remote chat --stream --session <会话ID> --max-tokens 2048 --prompt '逐步解释结果'
 scripts/qwen-remote history <会话ID>
 read -r -p '输入已有会话 ID：' source_session
 branch=$(scripts/qwen-remote fork "$source_session" --model l2)  # 把已保存的对话交给 L2
@@ -73,7 +73,9 @@ scripts/qwen-remote --json memories --project 研发
 
 程序使用个人令牌请求 `GET /api/models` 可获得同一份详情。返回中的 `sampled_at` 是 GPU 观测时间（UTC），`data` 仅包含本账号获准的层级。`weights` 为 `ready`、`incomplete` 或 `unknown`，`gpu_capacity` 为 `enough`、`insufficient` 或 `unknown`，`runtime` 为 `standby`、`loading` 或 `warm`。已加载的模型可以复用当前实例，切换模型时也可能释放原实例占用的卡。
 
-在交互终端运行 `chat` 时，回答随生成逐段显示。`--no-stream` 可改为整段显示。单次 `--prompt` 或管道调用默认整段返回，加 `--stream` 可逐段接收。`--json chat --stream` 在服务器确认保存后输出完整的一条 JSON。Ctrl+C 或网络中断后，终端会显示会话 ID 和请求键；用相同的 `--session`、`--request-key` 和原文 `--prompt` 可恢复这一轮。已提交的回答会直接重放，网页历史中只保留一份。
+在交互终端运行 `chat` 时，回答随生成逐段显示。`--no-stream` 可改为整段显示。单次 `--prompt` 或管道调用默认整段返回，加 `--stream` 可逐段接收。`--json chat --stream` 在服务器确认保存后输出完整的一条 JSON。Ctrl+C 或网络中断后，终端会显示会话 ID 和请求键；用相同的 `--session`、`--request-key`、原文 `--prompt` 和原来的 `--max-tokens` 可恢复这一轮。已提交的回答会直接重放，网页历史中只保留一份。
+
+网页可在发送前修改「本轮输出上限」，远程终端可给 `chat` 加 `--max-tokens`。取值为 1 至 8192 个 token，默认 1024。网页在成功发送后恢复默认值，命令行的设置适用于本次进程发出的每一轮。当模型报告达到上限，助手消息旁会显示提示。要补完回答，可在同一会话再发一条“请从刚才停下的地方继续”。同键重试只会取回已提交的回答。
 
 `check` 会依次通过网关执行普通算术问答和多轮流式回忆，可能触发冷启动或模型切换。它使用当前账号的权限，不写入会话和记忆。未点名层级时需显式使用 `--all`。`models --details` 可单独查看启动条件。
 
@@ -113,7 +115,7 @@ scripts/qwen-remote --json memories --project 研发
 
 工作台会随生成显示回答。「停止等待」保留输入框中的问题，可以直接重发。已完成的问答会同步到其他终端。如果恰好在保存时断线，用相同请求键重试可取回服务器已经保存的回答。
 
-其他界面也可调用 `POST /api/sessions/{id}/turns`，发送 `{"content":"问题"}`。默认返回整段 JSON。需要实时回答时设置 `Accept: application/x-ndjson`，并为每次新提问生成唯一的 `Idempotency-Key`。按 UTF-8 逐行读取以下事件。
+其他界面也可调用 `POST /api/sessions/{id}/turns`，发送 `{"content":"问题","max_tokens":2048}`，其中 `max_tokens` 可省略。默认返回整段 JSON。需要实时回答时设置 `Accept: application/x-ndjson`，并为每次新提问生成唯一的 `Idempotency-Key`。按 UTF-8 逐行读取以下事件。
 
 | 事件 | 客户端处理 |
 |---|---|
@@ -121,7 +123,9 @@ scripts/qwen-remote --json memories --project 研发
 | `{"type":"done","omitted_history_turns":0}` | 问答已保存，可清空草稿 |
 | `{"type":"error","detail":"…"}` | 显示错误，保留草稿供重试 |
 
-未收到终止事件就断线时，保留原问题和请求键。重新发送后，服务器会返回已保存的同一回答或重新生成。生成期间，另一终端仍能查看原历史，向同一会话发言或删除会话会收到 HTTP 409。
+普通 JSON 回复、流式 `done` 和历史助手消息仅在模型明确报告截断时带有 `"finish_reason":"length"`。纯文本导出在助手标签中说明截断。旧记录缺少结束原因。
+
+未收到终止事件就断线时，保留原问题、输出上限和请求键。重新发送后，服务器会返回已保存的同一回答或重新生成。生成期间，另一终端仍能查看原历史，向同一会话发言或删除会话会收到 HTTP 409。
 
 ### 导出自己的会话
 
