@@ -3,9 +3,12 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 
+MAX_MESSAGE_CHARS = 200_000
+
+
 class Message(BaseModel):
     role: Literal["system", "user", "assistant"]
-    content: str = Field(max_length=200000)
+    content: str = Field(max_length=MAX_MESSAGE_CHARS)
 
 
 class Completion(BaseModel):
