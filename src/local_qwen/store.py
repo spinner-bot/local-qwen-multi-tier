@@ -45,6 +45,12 @@ def public_message(row):
     return result
 
 
+class TitleChanged(ValueError):
+    def __init__(self, current):
+        super().__init__("会话标题已更改，请核对当前标题")
+        self.current = current
+
+
 class ForkConflict(ValueError):
     pass
 
@@ -163,6 +169,18 @@ class ConversationStore:
             row = db.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
         return dict(row) if row else None
 
+    def rename_session(self, session_id: str, title: str, expected: str) -> dict | None:
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT title FROM sessions WHERE id=?", (session_id,)).fetchone()
+            if row is None:
+                return None
+            if row["title"] != title:
+                if row["title"] != expected:
+                    raise TitleChanged(row["title"])
+                db.execute("UPDATE sessions SET title=? WHERE id=?", (title, session_id))
+        return {"id": session_id, "title": title}
+
     def list_sessions(self, limit: int = 20, offset: int = 0) -> list[dict]:
         with self._connect() as db:
             rows = db.execute(
@@ -206,10 +224,11 @@ class ConversationStore:
                     *, request_key: str = "", fingerprint: str = "", omitted_turns: int = 0) -> None:
         now = _now()
         with self._connect() as db:
-            row = db.execute("SELECT title FROM sessions WHERE id = ?", (session_id,)).fetchone()
-            if row is None:
+            updated = db.execute("""UPDATE sessions
+                                    SET title=CASE WHEN title='' THEN ? ELSE title END, updated_at=?
+                                    WHERE id=?""", (" ".join(user_text.split())[:100], now, session_id))
+            if not updated.rowcount:
                 raise KeyError(f"unknown conversation session {session_id}")
-            title = row["title"] or " ".join(user_text.split())[:100]
             db.executemany(
                 "INSERT INTO messages(session_id, role, content, created_at) VALUES (?, ?, ?, ?)",
                 [
@@ -220,10 +239,6 @@ class ConversationStore:
             if request_key:
                 db.execute("""INSERT INTO turn_receipts(session_id,request_key,fingerprint,answer_id,omitted_turns)
                     VALUES (?,?,?,last_insert_rowid(),?)""", (session_id, request_key, fingerprint, omitted_turns))
-            db.execute(
-                "UPDATE sessions SET title = ?, updated_at = ? WHERE id = ?",
-                (title, now, session_id),
-            )
 
     def history(self, session_id: str, limit: int = 40) -> list[dict[str, str]]:
         with self._connect() as db:
