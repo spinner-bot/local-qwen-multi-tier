@@ -53,7 +53,10 @@ def main():
         tab.wait("!state.busy && el('messages').children.length===40")
         assert tab.js("el('messages').textContent.includes('带入历史 5/24 轮') && el('messages').textContent.includes('带入历史 20/25 轮')")
         tab.js("el('older').click()")
-        tab.wait("!state.busy && !el('newer').hidden")
+        tab.wait("!state.busy && el('messages').children.length===52 && el('older').hidden")
+        tab.submit("search", {"query":"记录3"})
+        tab.js("el('sessions').querySelector('button').click()")
+        tab.wait("!state.busy && !el('latest').hidden && el('messages').querySelector('mark')!==null")
         tab.js("el('latest').click()")
         tab.wait("!state.busy && el('messages').textContent.includes('带入历史 5/24 轮')")
         if shot := os.environ.get("QWEN_CONTEXT_SCREENSHOT"):
