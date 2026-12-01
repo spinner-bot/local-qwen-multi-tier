@@ -99,7 +99,7 @@ function renderRequests(requests) {
       const cancel = document.createElement("button");
       cancel.type = "button";
       cancel.dataset.withdraw = row.id;
-      cancel.onclick = () => withdrawRequest(row.id);
+      cancel.onclick = () => withdrawRequest(row.id, cancel);
       node.append(document.createElement("strong"), document.createElement("small"), cancel);
       list.append(node);
     }
@@ -121,24 +121,24 @@ function renderRequests(requests) {
   el("queue-count").textContent = requests.length ? "（"+requests.length+"）" : "";
   el("queue-empty").hidden = requests.length > 0;
 }
-async function withdrawRequest(id) {
+async function withdrawRequest(id, control) {
   if (withdrawing.has(id)) return;
   const token = state.token;
   withdrawing.add(id);
-  const control = el("queue-rows").querySelector('[data-withdraw="'+CSS.escape(id)+'"]');
-  if (control) { control.disabled = true; control.textContent = "正在撤回…"; }
+  control.disabled = true;
+  control.textContent = "正在撤回…";
   try {
     await api("/api/queue/"+encodeURIComponent(id), "DELETE");
     if (token === state.token) notice("已撤回排队请求。");
   } catch (error) {
     if (token === state.token) notice(error.message);
   } finally {
-    withdrawing.delete(id);
     if (token === state.token) {
       appliedStatus = ++statusSequence;
-      if (control) { control.disabled = false; control.textContent = "撤回排队"; }
       await refreshStatus().catch(error => { if (token === state.token) notice(error.message); });
     }
+    withdrawing.delete(id);
+    if (control.isConnected) { control.disabled = false; control.textContent = "撤回排队"; }
   }
 }
 el("queue-panel").ontoggle = () => {
