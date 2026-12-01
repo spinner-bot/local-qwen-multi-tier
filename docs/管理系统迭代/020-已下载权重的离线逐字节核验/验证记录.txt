@@ -75,7 +75,7 @@ test_cancellation_and_quota_then_idle_release (test_scheduler.SchedulingTests.te
 test_same_model_coalesces_and_switch_waits_for_drain (test_scheduler.SchedulingTests.test_same_model_coalesces_and_switch_waits_for_drain) ... ok
 test_incomplete_download_and_existing_destinations (test_session_export.ExportFileTests.test_incomplete_download_and_existing_destinations) ... ok
 test_proxy_chunked_download_without_content_length (test_session_export.ExportFileTests.test_proxy_chunked_download_without_content_length) ... ok
-test_racing_downloads_publish_one_private_complete_file (test_session_export.ExportFileTests.test_racing_downloads_publish_one_private_complete_file) ... 已保存 /tmp/tmpdx7wluqn/记录.json
+test_racing_downloads_publish_one_private_complete_file (test_session_export.ExportFileTests.test_racing_downloads_publish_one_private_complete_file) ... 已保存 /tmp/tmppfkat397/记录.json
 ok
 test_archive_releases_db_before_send_and_closes_on_network_failure (test_session_export.TranscriptTests.test_archive_releases_db_before_send_and_closes_on_network_failure) ... ok
 test_formats_unicode_long_history_and_account_scope (test_session_export.TranscriptTests.test_formats_unicode_long_history_and_account_scope) ... ok
@@ -102,6 +102,6 @@ test_cross_terminal_restore_and_pagination (test_workspace_api.WorkspaceTests.te
 test_parallel_turn_and_failure_leave_history_consistent (test_workspace_api.WorkspaceTests.test_parallel_turn_and_failure_leave_history_consistent) ... ok
 
 ----------------------------------------------------------------------
-Ran 101 tests in 16.543s
+Ran 101 tests in 16.587s
 
 OK
