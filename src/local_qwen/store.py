@@ -43,6 +43,12 @@ class ConversationStore:
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS turn_receipts (
+                    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                    request_key TEXT NOT NULL, fingerprint TEXT NOT NULL,
+                    answer_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+                    PRIMARY KEY (session_id, request_key)
+                );
                 CREATE TABLE IF NOT EXISTS project_memories (
                     project TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
                     PRIMARY KEY (project, key)
@@ -94,7 +100,14 @@ class ConversationStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
-    def append_turn(self, session_id: str, user_text: str, assistant_text: str) -> None:
+    def receipt(self, session_id: str, request_key: str):
+        with self._connect() as db:
+            row = db.execute("""SELECT r.fingerprint, m.content FROM turn_receipts r
+                JOIN messages m ON m.id=r.answer_id WHERE r.session_id=? AND r.request_key=?""", (session_id, request_key)).fetchone()
+        return dict(row) if row else None
+
+    def append_turn(self, session_id: str, user_text: str, assistant_text: str,
+                    *, request_key: str = "", fingerprint: str = "") -> None:
         now = _now()
         with self._connect() as db:
             row = db.execute("SELECT title FROM sessions WHERE id = ?", (session_id,)).fetchone()
@@ -108,6 +121,9 @@ class ConversationStore:
                     (session_id, "assistant", assistant_text, now),
                 ],
             )
+            if request_key:
+                db.execute("""INSERT INTO turn_receipts(session_id,request_key,fingerprint,answer_id)
+                    VALUES (?,?,?,last_insert_rowid())""", (session_id, request_key, fingerprint))
             db.execute(
                 "UPDATE sessions SET title = ?, updated_at = ? WHERE id = ?",
                 (title, now, session_id),
