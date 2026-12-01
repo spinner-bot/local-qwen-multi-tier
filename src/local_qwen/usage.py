@@ -52,10 +52,20 @@ def usage_report(db, through: date, days: int):
     models = []
     for row in db.execute("""SELECT model,source,SUM(requests) AS requests,
                              SUM(reported_requests) AS reported_requests,SUM(prompt_tokens) AS prompt_tokens,
-                             SUM(completion_tokens) AS completion_tokens FROM daily_usage
+                             SUM(completion_tokens) AS completion_tokens,
+                             MIN(typeof(requests) = 'integer' AND requests >= 0
+                                 AND typeof(reported_requests) = 'integer' AND reported_requests BETWEEN 0 AND requests
+                                 AND typeof(prompt_tokens) = 'integer' AND prompt_tokens >= 0
+                                 AND typeof(completion_tokens) = 'integer' AND completion_tokens >= 0
+                                 AND (reported_requests > 0 OR (prompt_tokens = 0 AND completion_tokens = 0))
+                                 AND typeof(model) = 'text' AND length(model) > 0
+                                 AND source IN ('api', 'workspace')) AS valid
+                             FROM daily_usage
                              WHERE day BETWEEN ? AND ? GROUP BY model,source ORDER BY model,source""",
                           (period["from_date"], period["through_date"])):
         item = dict(row)
+        if item.pop("valid") != 1:
+            raise ValueError("用量账本包含无效计数")
         item["total_tokens"] = item["prompt_tokens"] + item["completion_tokens"]
         add_counts(totals, item)
         models.append(item)
