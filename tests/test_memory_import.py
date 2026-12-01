@@ -10,6 +10,7 @@ from pathlib import Path
 from threading import Event
 from unittest.mock import patch
 
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from local_qwen.accounts import Accounts
@@ -235,3 +236,14 @@ class MemoryImportTests(unittest.TestCase):
         self.assertEqual(store.memories(), [])
         self.assertEqual(store.memories("项目"), [])
         self.assertEqual(self.post(revision=review, key="auth").json()["added"], 4)
+
+    def test_mounted_gateway_allows_large_authenticated_archives_only_at_import_routes(self):
+        mounted = FastAPI()
+        mounted.mount("/qwen", self.app)
+        data = self.data.ljust(1024*1024+30, b" ")
+        headers = {"Authorization":"Bearer "+self.master,"Content-Type":"application/json"}
+        with TestClient(mounted) as client:
+            accepted = client.post("/qwen"+ROUTE,content=data,headers=headers)
+            self.assertEqual(accepted.status_code,200,accepted.text)
+            self.assertEqual(accepted.json()["missing"],4)
+            self.assertEqual(client.post("/qwen/api/sessions",content=data,headers=headers).status_code,413)
