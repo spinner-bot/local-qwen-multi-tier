@@ -6,7 +6,7 @@ import sqlite3
 import stat
 import uuid
 from contextlib import closing, contextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Iterator
 
@@ -323,9 +323,9 @@ class ConversationStore:
         with self._connect() as db:
             record_completion(db, _now()[:10], model, "api", usage)
 
-    def personal_usage(self, days: int):
+    def personal_usage(self, days: int, through: date | None = None):
         with self._connect() as db:
-            return usage_report(db, datetime.now(timezone.utc).date(), days)
+            return usage_report(db, through or datetime.now(timezone.utc).date(), days)
 
     def history(self, session_id: str, limit: int = 40) -> list[dict[str, str]]:
         with self._connect() as db:
