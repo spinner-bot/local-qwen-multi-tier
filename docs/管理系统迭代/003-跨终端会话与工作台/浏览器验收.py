@@ -1,4 +1,5 @@
 """Exercise a real Chromium tab and HTTP server with isolated accounts and a deterministic reply."""
+import asyncio
 import base64
 import json
 import os
@@ -28,6 +29,23 @@ class Engine:
 
     async def stop(self):
         self.alive = False
+
+
+class DelayedReply(httpx.AsyncByteStream):
+    def __init__(self, release, closed):
+        self.release = release
+        self.closed = closed
+
+    async def __aiter__(self):
+        for text, reason in (("观测记录", None), ("已整理。", "stop")):
+            chunk = {"choices": [{"delta": {"content": text}, "finish_reason": reason}]}
+            yield ("data: " + json.dumps(chunk, ensure_ascii=False) + "\n\n").encode()
+            while not self.release.is_set():
+                await asyncio.sleep(.01)
+        yield b"data: [DONE]\n\n"
+
+    async def aclose(self):
+        self.closed.set()
 
 
 class Tab:
@@ -71,8 +89,14 @@ def main():
         root = Path(tmp)
         accounts = Accounts(root / "state")
         alice, bob = accounts.issue("林"), accounts.issue("周")
-        reply = {"choices":[{"message":{"content":"观测记录已整理。"}}]}
-        app = create_app(accounts, Engine(), transport=httpx.MockTransport(lambda _:httpx.Response(200,json=reply)))
+        accounts.configure("林", limit=1)
+        release, closed = threading.Event(), threading.Event()
+
+        def backend(request):
+            assert json.loads(request.content)["stream"] is True
+            return httpx.Response(200, stream=DelayedReply(release, closed))
+
+        app = create_app(accounts, Engine(), transport=httpx.MockTransport(backend))
         listener.bind(("127.0.0.1",0))
         url = "http://127.0.0.1:"+str(listener.getsockname()[1])
         server = uvicorn.Server(uvicorn.Config(app,log_level="error",access_log=False))
@@ -104,7 +128,42 @@ def main():
                 tab.wait("!document.getElementById('compose').hidden")
                 tab.submit("save",{"scope":"观测","key":"测站","value":"北站"})
                 tab.wait("document.getElementById('memories').textContent.includes('北站')")
-                tab.submit("compose",{"prompt":"整理今天的观测记录"})
+                tab.js("el('prompt').value='整理今天的观测记录'; el('compose').requestSubmit()")
+                tab.wait("state.busy && el('messages').textContent.includes('观测记录') && el('pending').textContent==='正在回答…'")
+                assert tab.js("el('messages').lastChild.textContent === 'Qwen观测记录'")
+                key = tab.js("state.retry.key")
+                if os.environ.get("QWEN_STREAM_SCREENSHOT"):
+                    shot = tab.call("Page.captureScreenshot", format="png")
+                    Path(os.environ["QWEN_STREAM_SCREENSHOT"]).write_bytes(base64.b64decode(shot["data"]))
+                route = "/api/sessions/" + tab.js("state.session.id")
+                with httpx.Client(base_url=url, headers={"Authorization": "Bearer " + alice},
+                                  trust_env=False) as api:
+                    assert api.get(route).json()["messages"] == []
+                    assert api.get("/api/status").json()["active"] == 1
+                    assert api.post(route+"/turns", json={"content":"另一终端"}).status_code == 409
+                    assert api.delete(route).status_code == 409
+                    assert api.post("/v1/chat/completions", json={"model":"l1",
+                        "messages":[{"role":"user","content":"额度"}]}).status_code == 429
+                    tab.js("el('cancel').click()")
+                    tab.wait("!state.busy && el('messages').children.length===0")
+                    assert tab.js("el('prompt').value==='整理今天的观测记录' && state.retry.key") == key
+                    assert closed.wait(3), "断开时未关闭模型响应"
+                    for _ in range(100):
+                        if api.get("/api/status").json()["active"] == 0:
+                            break
+                        time.sleep(.01)
+                    else:
+                        raise AssertionError("断开后额度未释放")
+                    assert api.get(route).json()["messages"] == []
+                    release.set()
+                    tab.submit("compose", {})
+                    recovered = api.get(route).json()["messages"]
+                    assert [row["content"] for row in recovered] == ["整理今天的观测记录", "观测记录已整理。"]
+                    replay = api.post(route+"/turns", headers={"Idempotency-Key":key},
+                                      json={"content":"整理今天的观测记录"})
+                    assert replay.json()["content"] == "观测记录已整理。"
+                    assert len(api.get(route).json()["messages"]) == 2
+                print("Chromium 收到首段时历史为空，生成中互斥和额度生效，取消释放额度并保留草稿，同键重试只保存一轮")
                 tab.wait("document.getElementById('messages').textContent.includes('观测记录已整理')")
                 tab.call("Page.reload")
                 tab.wait("typeof state==='object' && !document.getElementById('login').hidden")
@@ -125,6 +184,7 @@ def main():
                 assert tab.js("el('sessions').children.length===0 && el('memories').children.length===0")
                 print("Chromium 登录、建会话、写项目记忆、发送、刷新续聊、跨用户隔离、390px 布局全部通过（测试后端）")
         finally:
+            release.set()
             browser.terminate()
             browser.wait(10)
             server.should_exit = True
