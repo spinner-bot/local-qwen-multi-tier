@@ -1,0 +1,2 @@
+普通 已有 24 轮，各次模型输入历史轮数 [20] 共省略 4 轮；回执 {"role": "assistant", "content": "好", "omitted_history_turns": 0, "history_context": {"total_turns": 24, "included_turns": 20}}
+流式 已有 24 轮，各次模型输入历史轮数 [20, 10, 5] 共省略 19 轮；回执 {"type": "done", "omitted_history_turns": 15, "history_context": {"total_turns": 24, "included_turns": 5}}
