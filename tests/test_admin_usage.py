@@ -228,3 +228,19 @@ class AdminUsageTests(unittest.TestCase):
             selected = self.cli("--json", "--user", "active")
             self.assertEqual(selected.returncode, 0)
         self.assertTrue(self.report()["complete"])
+
+    def test_invalid_registry_names_and_substituted_view_fail_globally(self):
+        self.issue("normal")
+        with closing(sqlite3.connect(self.registry.path)) as db, db:
+            db.execute("UPDATE accounts SET name=?", (b"unrepresentable",))
+        output = self.cli("--json")
+        self.assertEqual(output.returncode, 2)
+        self.assertFalse(output.stdout)
+        self.assertIn("无效用户名", output.stderr)
+        with closing(sqlite3.connect(self.registry.path)) as db, db:
+            db.execute("ALTER TABLE accounts RENAME TO old_accounts")
+            db.execute("CREATE VIEW accounts AS SELECT * FROM old_accounts WHERE 0")
+        output = self.cli("--json")
+        self.assertEqual(output.returncode, 2)
+        self.assertFalse(output.stdout)
+        self.assertIn("缺少账号表", output.stderr)
