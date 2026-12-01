@@ -427,10 +427,17 @@ function resetFork() {
 }
 async function showForkDialog() {
   const source = state.session.id;
-  const models = (await api("/v1/models")).data;
+  const trigger = el("open-fork");
+  trigger.textContent = "正在读取模型…";
+  let models;
+  try {
+    models = (await api("/api/models")).data;
+  } finally {
+    trigger.textContent = "分支续聊";
+  }
   if (!models.length) { notice("当前账号尚未分配可用于续聊的模型。"); return; }
   const select = el("fork-model");
-  select.replaceChildren(...models.map(row => new Option(row.id.toUpperCase(), row.id)));
+  select.replaceChildren(...models.map(row => new Option(row.id.toUpperCase()+" · "+row.checkpoint, row.id)));
   const previous = forkAttempt && forkAttempt.source === source && models.find(row => row.id === forkAttempt.model);
   const preferred = previous || models.find(row => row.id !== state.session.tier) || models[0];
   select.value = preferred.id;
