@@ -1,0 +1,131 @@
+import asyncio
+import hashlib
+import json
+import sqlite3
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from local_qwen.accounts import Accounts
+from local_qwen.gateway import create_app
+from test_scheduler import FakeBackend
+
+
+ROUTE = "/api/memories/import"
+
+
+def archive(*rows):
+    return json.dumps({"format":"local-qwen-memories", "schema_version":1,
+                       "memories":[{"project":p, "key":k, "value":v} for p,k,v in rows]}, ensure_ascii=False).encode()
+
+
+class MemoryImportTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.accounts = Accounts(root)
+        self.master = self.accounts.issue("本人")
+        self.device = self.accounts.issue_device("本人", "平板")
+        self.other = self.accounts.issue("其他")
+        self.owner = self.accounts.lookup(self.master)
+        self.path = self.accounts.workspace_path(self.owner)
+        self.engine = FakeBackend()
+        self.app = create_app(self.accounts, self.engine, import_max_mib=2)
+        self.client = self.enterContext(TestClient(self.app, raise_server_exceptions=False))
+        self.data = archive(("", "同名", "青竹"), ("项目", "同名", "海棠"),
+                            ("", "保留", "文件原值"), ("仅有记忆", "已有", "相同"))
+
+    def post(self, data=None, *, token=None, revision=None, key=None, mode=None, headers=None):
+        auth = {"Authorization":"Bearer " + (token or self.master), "Content-Type":"application/json"}
+        params = {}
+        if revision is not None:
+            params.update(mode="apply", revision=revision)
+        if mode is not None:
+            params["mode"] = mode
+        if key is not None:
+            auth["Idempotency-Key"] = key
+        return self.client.post(ROUTE, content=self.data if data is None else data, params=params,
+                                headers={**auth, **(headers or {})})
+
+    def test_preview_without_file_or_migration_and_account_binding(self):
+        empty = self.post()
+        self.assertEqual(empty.status_code, 200)
+        self.assertIn("no-store", empty.headers["cache-control"])
+        self.assertEqual(empty.json()["missing"], 4)
+        self.assertFalse(self.path.parent.exists())
+        peer = self.post(token=self.other)
+        self.assertNotEqual(empty.json()["revision"], peer.json()["revision"])
+        self.path.parent.mkdir(parents=True)
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("CREATE TABLE memories(key TEXT PRIMARY KEY,value TEXT,created_at TEXT,updated_at TEXT)")
+            db.execute("INSERT INTO memories VALUES ('保留','旧值','t','t')")
+        self.path.chmod(0o440)
+        def fingerprint():
+            stat = self.path.stat()
+            return (stat.st_mode, stat.st_mtime_ns, stat.st_ctime_ns, hashlib.sha256(self.path.read_bytes()).digest())
+        before = fingerprint()
+        old = self.post().json()
+        self.assertEqual(old["conflicts"], 1)
+        self.assertEqual(old["missing"], 3)
+        self.assertEqual(fingerprint(), before)
+        self.assertEqual(self.post(revision=old["revision"], key="wrong-account", token=self.other).status_code, 412)
+
+    def test_add_only_replay_after_deletion_and_digest_conflict(self):
+        store = self.accounts.workspace(self.owner)
+        store.remember("保留", "私密目标值")
+        store.remember("已有", "相同", "仅有记忆")
+        self.accounts.configure("本人", models="none")
+        preview = self.post(token=self.device).json()
+        self.assertEqual((preview["missing"],preview["same"],preview["conflicts"]), (2,1,1))
+        self.assertEqual(preview["conflict_items"], [{"project":"", "key":"保留"}])
+        self.assertNotIn("私密目标值", json.dumps(preview, ensure_ascii=False))
+        first = self.post(revision=preview["revision"], key="shared")
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(first.json(), {**preview, "added":2})
+        self.assertEqual({r["key"]:r["value"] for r in store.memories()}, {"保留":"私密目标值","同名":"青竹"})
+        self.assertEqual(store.memories("项目"), [{"key":"同名","value":"海棠"}])
+        self.assertTrue(store.forget("同名", "项目"))
+        repeat = self.post(revision=preview["revision"], key="shared", token=self.device)
+        self.assertEqual(repeat.json(), first.json())
+        self.assertFalse(store.memories("项目"))
+        self.assertEqual(self.post(self.data+b" ", revision=preview["revision"], key="shared").status_code, 409)
+        self.assertEqual(self.post(revision="0"*64, key="shared").status_code, 409)
+        self.assertEqual(self.post(revision=preview["revision"], key="new-key").status_code, 412)
+        self.assertFalse(self.engine.starts)
+
+    def test_capacity_and_target_changes_never_partially_apply(self):
+        store = self.accounts.workspace(self.owner)
+        for i in range(31):
+            store.remember(str(i), "v", "项目")
+        original = self.post().json()
+        store.remember("另一条", "v", "项目")
+        self.assertEqual(self.post(revision=original["revision"], key="r").status_code, 412)
+        blocked = self.post().json()
+        self.assertFalse(blocked["can_apply"])
+        self.assertEqual(blocked["over_limit_items"], [{"project":"项目","existing":32,"missing":1}])
+        self.assertEqual(self.post(revision=blocked["revision"], key="r").status_code, 409)
+        self.assertEqual(store.memories(), [])
+        store.forget("另一条", "项目")
+        store.remember("保留", "不同")
+        step = self.post().json()
+        store.remember("保留", "又改了")
+        self.assertEqual(self.post(revision=step["revision"], key="r").status_code, 412)
+        final = self.post().json()
+        store.remember("无关", "可以并发", "另一个项目")
+        self.assertEqual(self.post(revision=final["revision"], key="r").json()["added"], 3)
+        self.assertEqual(len(store.memories("项目")), 32)
+
+    def test_failure_during_second_scope_rolls_back_first_and_receipt(self):
+        store = self.accounts.workspace(self.owner)
+        rev = self.post().json()["revision"]
+        with closing(sqlite3.connect(store.path)) as db, db:
+            db.execute("""CREATE TRIGGER unavailable BEFORE INSERT ON project_memories
+                          BEGIN SELECT RAISE(ABORT,'storage failure'); END""")
+        self.assertEqual(self.post(revision=rev, key="rollback").status_code, 500)
+        self.assertFalse(store.memories())
+        with closing(sqlite3.connect(store.path)) as db, db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM memory_import_receipts").fetchone()[0], 0)
+            db.execute("DROP TRIGGER unavailable")
+        self.assertEqual(self.post(revision=rev, key="rollback").json()["added"], 4)
