@@ -5,6 +5,9 @@ let noticeTimer;
 let memoryBase = null;
 let forkAttempt = null;
 let modelCatalogue = null;
+let statusSequence = 0;
+let appliedStatus = 0;
+const withdrawing = new Set();
 
 function notice(message) {
   clearTimeout(noticeTimer);
@@ -25,6 +28,10 @@ function logout() {
   resetFork();
   el("open-fork").hidden = el("export-menu").hidden = true;
   modelCatalogue = null;
+  withdrawing.clear();
+  appliedStatus = ++statusSequence;
+  renderRequests([]);
+  el("queue-panel").open = false;
   el("model-details").open = false;
   el("model-details").removeAttribute("aria-busy");
   el("model-info").textContent = "";
@@ -61,7 +68,7 @@ async function action(job) {
   if (state.busy) return;
   state.busy = true;
   state.epoch++;
-  const controls = document.querySelectorAll("button:not(#cancel), select, input, textarea");
+  const controls = document.querySelectorAll("button:not(#cancel):not([data-withdraw]), select, input, textarea");
   controls.forEach(item => item.disabled = true);
   try { await job(); }
   catch (e) { notice(e.name === "AbortError" ? "已停止等待。重新打开会话可同步最新记录。" : e.message); }
@@ -80,13 +87,73 @@ function button(text, job) {
 function form(id, job) {
   el(id).onsubmit = event => { event.preventDefault(); action(job); };
 }
+function renderRequests(requests) {
+  const list = el("queue-rows");
+  const previous = new Map(Array.from(list.children, node => [node.dataset.id, node]));
+  for (const row of requests) {
+    let node = previous.get(row.id);
+    if (node) previous.delete(row.id);
+    else {
+      node = document.createElement("article");
+      node.dataset.id = row.id;
+      const cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.dataset.withdraw = row.id;
+      cancel.onclick = () => withdrawRequest(row.id);
+      node.append(document.createElement("strong"), document.createElement("small"), cancel);
+      list.append(node);
+    }
+    const [stage, location, cancel] = node.children;
+    const label = row.state === "queued" ? "排队第 "+row.queue_position+" 位" :
+                  row.state === "loading" ? "正在加载" : "运行中";
+    stage.textContent = row.model.toUpperCase()+" · "+label;
+    location.textContent = (row.session_id ? "会话 "+row.session_id : "API 请求")+" · "+row.id;
+    if (cancel === document.activeElement && row.state !== "queued") el("queue-panel").querySelector("summary").focus();
+    cancel.hidden = row.state !== "queued";
+    cancel.disabled = withdrawing.has(row.id);
+    cancel.textContent = cancel.disabled ? "正在撤回…" : "撤回排队";
+    cancel.setAttribute("aria-label", "撤回 "+row.model.toUpperCase()+" 排队请求 "+row.id);
+  }
+  for (const node of previous.values()) {
+    if (node.contains(document.activeElement)) el("queue-panel").querySelector("summary").focus();
+    node.remove();
+  }
+  el("queue-count").textContent = requests.length ? "（"+requests.length+"）" : "";
+  el("queue-empty").hidden = requests.length > 0;
+}
+async function withdrawRequest(id) {
+  if (withdrawing.has(id)) return;
+  const token = state.token;
+  withdrawing.add(id);
+  const control = el("queue-rows").querySelector('[data-withdraw="'+CSS.escape(id)+'"]');
+  if (control) { control.disabled = true; control.textContent = "正在撤回…"; }
+  try {
+    await api("/api/queue/"+encodeURIComponent(id), "DELETE");
+    if (token === state.token) notice("已撤回排队请求。");
+  } catch (error) {
+    if (token === state.token) notice(error.message);
+  } finally {
+    withdrawing.delete(id);
+    if (token === state.token) {
+      appliedStatus = ++statusSequence;
+      if (control) { control.disabled = false; control.textContent = "撤回排队"; }
+      await refreshStatus().catch(error => { if (token === state.token) notice(error.message); });
+    }
+  }
+}
+el("queue-panel").ontoggle = () => {
+  if (el("queue-panel").open && state.token) refreshStatus().catch(error => notice(error.message));
+};
 async function refreshStatus() {
+  const sequence = ++statusSequence;
   const token = state.token;
   const controller = state.abort;
   const id = !state.busy && !document.hidden && state.session ? state.session.id : null;
   const epoch = state.epoch;
   const s = await api(id ? "/api/status?session_id="+encodeURIComponent(id) : "/api/status");
-  if (!token || token !== state.token) return;
+  if (!token || token !== state.token || sequence < appliedStatus) return;
+  appliedStatus = sequence;
+  renderRequests(s.requests || []);
   const load = s.loading ? "加载 "+s.loading : (s.model || "模型待机");
   el("runtime").textContent = s.user+" · "+load+(s.waiting ? " · 等待 "+s.waiting : "");
   if (id && ownsView(id, epoch) && "session" in s) await followSession(id, epoch, s.session);
