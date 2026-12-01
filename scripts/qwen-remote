@@ -81,6 +81,8 @@ def conversation(args, api):
             except (ValueError, OSError, KeyboardInterrupt) as exc:
                 print("重试同一问题可复用 --session "+session["id"]+" --request-key "+key, file=sys.stderr)
                 raise exc
+            if reply.get("omitted_history_turns"):
+                print("本次少带入的历史轮数", reply["omitted_history_turns"], file=sys.stderr)
             if args.json:
                 emit({**reply,"session":session["id"],"request_key":key},True)
             else:
