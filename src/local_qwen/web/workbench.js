@@ -3,6 +3,7 @@ const el = id => document.getElementById(id);
 const state = {token:"", session:null, sessions:[], query:"", before:null, after:null, lastMessage:0, epoch:0, busy:false, abort:null, timer:null, awaitingText:false, retry:null};
 let noticeTimer;
 let memoryBase = null;
+let modelCatalogue = null;
 
 function notice(message) {
   clearTimeout(noticeTimer);
@@ -19,6 +20,11 @@ function logout() {
   el("workspace").hidden = el("logout").hidden = true;
   el("login").hidden = false;
   el("runtime").textContent = "";
+  modelCatalogue = null;
+  el("model-details").open = false;
+  el("model-details").removeAttribute("aria-busy");
+  el("model-info").textContent = "";
+  el("model").replaceChildren();
   for (const id of ["messages","sessions","memories"]) el(id).replaceChildren();
   for (const id of ["prompt","project","key","value","token","query"]) el(id).value = "";
   el("title").textContent = "选择或新建会话";
@@ -58,9 +64,7 @@ async function action(job) {
   finally {
     state.busy = false;
     controls.forEach(item => item.disabled = false);
-    const create = el("create").querySelector("button");
-    create.disabled = !el("model").options.length;
-    create.textContent = create.disabled ? "尚未分配模型" : "新建会话";
+    updateCreateButton();
   }
 }
 function button(text, job) {
@@ -305,6 +309,53 @@ async function openSession(id, match=null) {
   renderSessions();
   await listMemories();
 }
+function updateCreateButton() {
+  const button = el("create").querySelector("button");
+  button.disabled = !el("model").options.length;
+  button.textContent = button.disabled ? "尚未分配模型" : "新建会话";
+}
+function showModelDetails() {
+  if (!modelCatalogue) return;
+  const row = modelCatalogue.data.find(model => model.id === el("model").value);
+  if (!row) { el("model-info").textContent = "尚未分配模型"; return; }
+  const weights = {ready:"权重已备齐", incomplete:"权重校验未通过", unknown:"权重状态未知"};
+  const cards = {enough:"冷启动空闲卡足够", insufficient:"冷启动空闲卡不足", unknown:"冷启动空闲卡待确认"};
+  const runtime = {warm:"网关已加载", loading:"网关正在加载", standby:"此模型待机"};
+  const observed = new Date(modelCatalogue.sampled_at).toLocaleString("zh-CN", {hour12:false});
+  el("model-info").textContent = [
+    row.checkpoint,
+    row.format+" · 上下文 "+(row.context_tokens || "未知"),
+    weights[row.weights]+" · "+runtime[row.runtime],
+    "同组 "+row.required_gpus+" 卡 · "+cards[row.gpu_capacity],
+    "观测于 "+observed
+  ].join("\n");
+}
+async function refreshModels() {
+  const panel = el("model-details"), token = state.token;
+  if (!token || !panel.open || panel.hasAttribute("aria-busy")) return;
+  panel.setAttribute("aria-busy", "true");
+  el("model-info").textContent = "正在检查本地权重和空闲卡…";
+  try {
+    const catalogue = await api("/api/models");
+    if (state.token !== token) return;
+    modelCatalogue = catalogue;
+    const select = el("model"), selected = select.value;
+    select.replaceChildren(...catalogue.data.map(row => new Option(row.id.toUpperCase(), row.id)));
+    if (catalogue.data.some(row => row.id === selected)) select.value = selected;
+    if (!state.busy) updateCreateButton();
+    showModelDetails();
+  } catch (error) {
+    if (state.token === token) {
+      modelCatalogue = null;
+      el("model-info").textContent = "读取模型状态失败，可重新刷新。"+error.message;
+    }
+  } finally {
+    if (state.token === token) panel.removeAttribute("aria-busy");
+  }
+}
+el("model-details").ontoggle = refreshModels;
+el("model-refresh").onclick = refreshModels;
+el("model").onchange = showModelDetails;
 form("access",async () => {
   state.token=el("token").value.trim();
   await refreshStatus();

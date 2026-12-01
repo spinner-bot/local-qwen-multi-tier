@@ -14,6 +14,13 @@ class Unavailable(RuntimeError):
     pass
 
 
+def gpu_groups():
+    """Return the permitted devices in each physical four-card group."""
+    allowed = set(os.environ.get("LLM_GPU_POOL", "0,1,2,3,4,5,6,7").split(","))
+    return [tuple(str(i) for i in group if str(i) in allowed)
+            for group in (range(4), range(4, 8))]
+
+
 class Backend:
     def __init__(self, root: Path, port: int = 8129):
         self.root = root
@@ -27,10 +34,8 @@ class Backend:
         return self.process is not None and self.process.returncode is None
 
     async def pool(self, tier: Tier):
-        # Four-card PCIe groups on this host. Honour a narrower operator pool.
-        allowed = set(os.environ.get("LLM_GPU_POOL", "0,1,2,3,4,5,6,7").split(","))
-        for group in ("0,1,2,3", "4,5,6,7"):
-            pool = ",".join(card for card in group.split(",") if card in allowed)
+        for group in gpu_groups():
+            pool = ",".join(group)
             if not pool:
                 continue
             proc = await asyncio.create_subprocess_exec(

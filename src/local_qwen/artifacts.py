@@ -22,8 +22,15 @@ def verify_model_dir(model_dir: Path) -> list[str]:
         return errors
     try:
         index = json.loads(index_path.read_text(encoding="utf-8"))
-        shards = sorted(set(index["weight_map"].values()))
-    except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
+        weights = index["weight_map"]
+        if not isinstance(weights, dict) or not all(
+            isinstance(name, str) and name and "\0" not in name
+            and not Path(name).is_absolute() and ".." not in Path(name).parts
+            for name in weights.values()
+        ):
+            raise ValueError("weight_map 应包含有效的分片文件名")
+        shards = sorted(set(weights.values()))
+    except (OSError, ValueError, KeyError, TypeError) as exc:
         errors.append(f"索引文件无效：{exc}")
         return errors
     if not shards:

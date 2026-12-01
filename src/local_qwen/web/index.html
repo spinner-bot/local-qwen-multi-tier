@@ -7,6 +7,7 @@
 <div id="workspace" hidden>
 <aside><h2>会话</h2><form id="create">
 <label>模型<select id="model"></select></label><label>项目（可选）<input id="project" maxlength="80" placeholder="例如：研发笔记"></label><button>新建会话</button></form>
+<details id="model-details"><summary>查看所选模型的启动条件</summary><p id="model-info" role="status"></p><button type="button" id="model-refresh">刷新状态</button></details>
 <form id="search" role="search"><label for="query">查找会话</label><input id="query" type="search" maxlength="128" placeholder="标题、项目或正文"><div><button id="clear-search" type="button" hidden>清除</button><button>查找</button></div></form>
 <p id="no-matches" role="status" hidden>没有找到匹配的会话。</p>
 <nav id="sessions" aria-label="历史会话"></nav><button id="more" hidden>更多会话</button></aside>

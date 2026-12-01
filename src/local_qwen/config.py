@@ -19,6 +19,8 @@ class Tier:
     local_path: Path
     format: str
     tp: int = 1
+    checkpoint: str = ""
+    context_tokens: int | None = None
 
 
 def load_tiers(path: Path = MODEL_REGISTRY) -> dict[str, Tier]:
@@ -36,6 +38,8 @@ def load_tiers(path: Path = MODEL_REGISTRY) -> dict[str, Tier]:
             tiers[name] = Tier(
                 name=name,
                 model=name,
+                checkpoint=row.get("model") or name,
+                context_tokens=int(row["max_model_len"]) if row.get("max_model_len") else None,
                 port=port,
                 local_path=Path(row["local_path"]),
                 tp=int(row.get("tp") or 1),

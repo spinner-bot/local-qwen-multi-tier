@@ -14,6 +14,7 @@ from .accounts import Accounts
 from .backend import Backend, Unavailable
 from .config import load_tiers
 from .context_window import discard_old_pairs, exceeded
+from .model_catalogue import ModelCatalogue
 from .protocol import Completion
 from .http_limits import RequestLimits
 from .turn_stream import OwnedStream
@@ -26,6 +27,7 @@ def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_
     accounts = accounts or Accounts()
     scheduler = Scheduler(backend or Backend(accounts.root, backend_port), idle=idle)
     tiers = load_tiers()
+    catalogue = ModelCatalogue()
 
     @asynccontextmanager
     async def lifespan(app):
@@ -80,6 +82,12 @@ def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_
     async def status(response: Response, user=Depends(identity), selected=Depends(selected_session)):
         response.headers["Cache-Control"] = "private, no-store"
         return {"user": user.name, "user_limit": user.concurrency, **scheduler.status(user.id), **selected}
+
+    @app.get("/api/models")
+    async def model_details(response: Response, user=Depends(identity)):
+        response.headers["Cache-Control"] = "private, no-store"
+        permitted = [tier for tier in tiers.values() if user.permits(tier.name)]
+        return await catalogue.read(permitted, scheduler)
 
     @app.get("/v1/models")
     async def models(user=Depends(identity)):
