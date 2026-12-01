@@ -137,6 +137,24 @@ class StreamSessions(unittest.TestCase):
                 self.assertEqual(len(calls), 5)
                 self.assertEqual(len(store.history(sid)), 6)
 
+    def test_unsupported_plain_finish_does_not_commit_or_consume_the_request_key(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            accounts = Accounts(Path(tmp))
+            token = accounts.issue("alice")
+            choice = {"message":{"content":"草稿"}, "finish_reason":"content_filter"}
+            backend = httpx.MockTransport(lambda _: httpx.Response(200, json={"choices":[choice]}))
+            with TestClient(create_app(accounts, FakeBackend(), transport=backend)) as c:
+                c.headers["Authorization"] = "Bearer " + token
+                path = "/api/sessions/" + c.post("/api/sessions", json={"model":"l1"}).json()["id"]
+                c.headers["Idempotency-Key"] = "same"
+                self.assertEqual(c.post(path+"/turns", json={"content":"提问"}).status_code, 502)
+                self.assertEqual(c.get(path).json()["messages"], [])
+                del choice["finish_reason"]  # Older textual backends omitted the reason.
+                result = c.post(path+"/turns", json={"content":"提问"})
+                self.assertEqual(result.status_code, 200)
+                self.assertNotIn("finish_reason", result.json())
+                self.assertEqual(len(c.get(path).json()["messages"]), 2)
+
     def test_limited_turns_keep_the_same_reason_in_replays_forks_and_exports(self):
         with tempfile.TemporaryDirectory() as tmp:
             accounts = Accounts(Path(tmp))
