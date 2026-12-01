@@ -60,10 +60,10 @@ async def answer_fragments(upstream):
         event = json.loads(data)
         if not isinstance(event, dict) or "error" in event:
             raise ValueError("invalid chunk")
-        if event.get("usage") is not None:
-            yield None, None, token_usage(event["usage"])
         choices = event.get("choices")
         if choices == [] and "usage" in event:
+            if finished:
+                yield None, None, token_usage(event["usage"])
             continue
         if not isinstance(choices, list) or len(choices) != 1 or finished:
             raise ValueError("unexpected choices")
@@ -77,7 +77,7 @@ async def answer_fragments(upstream):
             if reason not in ("stop", "length"):
                 raise ValueError("incomplete answer")
             finished = True
-        yield text, reason, None
+        yield text, reason, token_usage(event.get("usage")) if finished else None
     raise ValueError("missing end of stream")
 
 
