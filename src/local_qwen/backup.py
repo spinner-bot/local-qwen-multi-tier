@@ -27,9 +27,16 @@ def check_database(path):
             raise ValueError("SQLite 数据库含无效引用")
 
 
+def has_device_table(db):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='device_tokens' COLLATE NOCASE"
+                      ).fetchone() is not None
+
+
 def account_ids(path):
     with closing(readonly(path)) as db:
         rows = db.execute("SELECT id, digest IS NOT NULL FROM accounts ORDER BY id").fetchall()
+        if has_device_table(db) and db.execute("SELECT 1 FROM device_tokens WHERE digest IS NOT NULL LIMIT 1").fetchone():
+            raise ValueError("备份包含仍可使用的设备凭据")
     if any(not isinstance(uid, str) or not re.fullmatch("[a-f0-9]{32}", uid) or has_token
            for uid, has_token in rows):
         raise ValueError("备份中的账号标识或令牌状态无效")
@@ -48,6 +55,8 @@ def copy_database(source, target, *, clear_tokens=False):
             dst.execute("PRAGMA secure_delete=ON")
             with dst:
                 dst.execute("UPDATE accounts SET digest=NULL")
+                if has_device_table(dst):
+                    dst.execute("UPDATE device_tokens SET digest=NULL WHERE digest IS NOT NULL")
             dst.execute("VACUUM")
     check_database(target)
 
