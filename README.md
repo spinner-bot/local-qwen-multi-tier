@@ -38,12 +38,15 @@ scripts/qwen-remote chat --model l2 --project 研发
 scripts/qwen-remote sessions
 scripts/qwen-remote sessions --search '误差系数'
 scripts/qwen-remote chat --session <会话ID> --prompt '继续刚才的话题'
+scripts/qwen-remote chat --stream --session <会话ID> --prompt '逐步解释结果'
 scripts/qwen-remote history <会话ID>
 scripts/qwen-remote remember --project 研发 术语 '本项目对该术语的说明' --if-revision absent
 scripts/qwen-remote --json memories --project 研发
 ```
 
 程序使用个人令牌请求 `GET /api/models` 可获得同一份详情。返回中的 `sampled_at` 是 GPU 观测时间（UTC），`data` 仅包含本账号获准的层级。`weights` 为 `ready`、`incomplete` 或 `unknown`，`gpu_capacity` 为 `enough`、`insufficient` 或 `unknown`，`runtime` 为 `standby`、`loading` 或 `warm`。已加载的模型可以复用当前实例，切换模型时也可能释放原实例占用的卡。
+
+在交互终端运行 `chat` 时，回答随生成逐段显示。`--no-stream` 可改为整段显示。单次 `--prompt` 或管道调用默认整段返回，加 `--stream` 可逐段接收。`--json chat --stream` 在服务器确认保存后输出完整的一条 JSON。Ctrl+C 或网络中断后，终端会显示会话 ID 和请求键；用相同的 `--session`、`--request-key` 和原文 `--prompt` 可恢复这一轮。已提交的回答会直接重放，网页历史中只保留一份。
 
 `check` 会依次通过网关执行普通算术问答和多轮流式回忆，可能触发冷启动或模型切换。它使用当前账号的权限，不写入会话和记忆。未点名层级时需显式使用 `--all`。`models --details` 可单独查看启动条件。
 
