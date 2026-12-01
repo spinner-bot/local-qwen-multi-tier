@@ -1,0 +1,54 @@
+"""Bound request bodies and end model work when an HTTP client leaves."""
+import asyncio
+
+from starlette.responses import JSONResponse
+
+
+class RequestLimits:
+    def __init__(self, app, limit=1024 * 1024):
+        self.app = app
+        self.limit = limit
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] not in {"POST", "PUT", "PATCH"}:
+            await self.app(scope, receive, send)
+            return
+        body = bytearray()
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            chunk = message.get("body", b"")
+            if len(body) + len(chunk) > self.limit:
+                await JSONResponse({"detail": "请求体超过 1 MiB"}, 413)(scope, receive, send)
+                return
+            body.extend(chunk)
+            if not message.get("more_body"):
+                break
+
+        delivered = False
+        disconnected = asyncio.Event()
+
+        async def replay():
+            nonlocal delivered
+            if not delivered:
+                delivered = True
+                return {"type": "http.request", "body": bytes(body), "more_body": False}
+            await disconnected.wait()
+            return {"type": "http.disconnect"}
+
+        async def watch():
+            while (await receive())["type"] != "http.disconnect":
+                pass
+            disconnected.set()
+
+        request = asyncio.create_task(self.app(scope, replay, send))
+        watcher = asyncio.create_task(watch())
+        try:
+            await asyncio.wait((request, watcher), return_when=asyncio.FIRST_COMPLETED)
+            if request.done():
+                await request
+        finally:
+            request.cancel()
+            watcher.cancel()
+            await asyncio.gather(request, watcher, return_exceptions=True)
