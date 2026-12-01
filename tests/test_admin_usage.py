@@ -124,3 +124,105 @@ class AdminUsageTests(unittest.TestCase):
         self.assertEqual(corrupt.returncode, 2)
         self.assertFalse(corrupt.stdout)
         self.assertIn("注册表不可读", corrupt.stderr)
+
+    def test_legacy_schema_and_filesystem_are_preserved(self):
+        self.issue("unused")
+        _, old = self.issue("old")
+        legacy = self.registry.workspace_path(old)
+        legacy.parent.mkdir(parents=True)
+        with closing(sqlite3.connect(legacy)) as db, db:
+            for table in ("sessions", "messages", "memories"):
+                db.execute(OBJECTS[table])
+            db.execute("INSERT INTO memories VALUES ('private-key','private-value','t','t')")
+        current = self.workspace("current")
+        for path in (self.registry.path, current.path, legacy):
+            path.chmod(0o440)
+        self.root.chmod(0o750)
+
+        def snapshot():
+            state = {}
+            for path in (self.root, *self.root.rglob("*")):
+                info = path.stat()
+                digest = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+                state[path] = (info.st_ino, info.st_mode, info.st_mtime_ns, info.st_ctime_ns, digest)
+            return state
+
+        before = snapshot()
+        raw = self.cli("--json")
+        self.assertEqual(raw.returncode, 0, raw.stderr)
+        result = json.loads(raw.stdout)
+        self.assertEqual(result["coverage"], {"ready": 1, "legacy": 1, "no_workspace": 1, "unavailable": 0})
+        self.assertEqual(result["accounts"][1], {"name": "old", "enabled": True, "state": "legacy"})
+        human = self.cli()
+        for label in ("可统计", "旧版无账本", "尚无工作区", "—"):
+            self.assertIn(label, human.stdout)
+        self.assertNotIn("private-", human.stdout + raw.stdout)
+        self.assertEqual(snapshot(), before)
+
+    def test_one_bad_workspace_retains_other_counts_and_returns_partial_status(self):
+        valid = self.workspace("healthy")
+        valid.record_api_completion("l1", COUNTS)
+        for kind in ("corrupt", "dropped", "view", "bad_count", "bad_schema"):
+            bad = self.workspace(kind)
+            if kind == "corrupt":
+                bad.path.write_bytes(b"private bytes")
+                continue
+            with closing(sqlite3.connect(bad.path)) as db, db:
+                if kind == "bad_count":
+                    record_completion(db, date.today().isoformat(), "l2", "api", COUNTS)
+                    db.execute("UPDATE daily_usage SET reported_requests = requests+1")
+                else:
+                    db.execute("DROP TABLE daily_usage")
+                    if kind == "view":
+                        db.execute("CREATE VIEW daily_usage AS SELECT content FROM messages")
+                    elif kind == "bad_schema":
+                        db.execute("CREATE TABLE daily_usage(day)")
+        _, invalid = self.issue("bad_id")
+        with closing(sqlite3.connect(self.registry.path)) as db, db:
+            db.execute("UPDATE accounts SET id = '../outside' WHERE id = ?", (invalid.id,))
+        raw = self.cli("--json", "--through", max(date.today(), date.fromisoformat(
+            valid.personal_usage(1)["through_date"])).isoformat())
+        self.assertEqual(raw.returncode, 3, raw.stderr)
+        partial = json.loads(raw.stdout)
+        self.assertFalse(partial["complete"])
+        self.assertEqual(partial["coverage"]["unavailable"], 6)
+        self.assertEqual(partial["totals"], {"requests": 1, "reported_requests": 1, **COUNTS})
+        for row in partial["accounts"]:
+            if row["name"] != "healthy":
+                self.assertEqual(row, {"name": row["name"], "enabled": True, "state": "unavailable",
+                                       "reason": "invalid_workspace"})
+        self.assertNotIn("private bytes", raw.stdout + raw.stderr)
+        self.assertEqual(self.cli("--user", "healthy", "--json").returncode, 0)
+        human = self.cli("--user", "corrupt")
+        self.assertEqual(human.returncode, 3)
+        self.assertIn("部分账号读取失败", human.stdout)
+
+    def test_wal_snapshot_reads_committed_changes_with_writer_in_progress(self):
+        store = self.workspace("writer")
+        day = DAY.isoformat()
+        with closing(sqlite3.connect(store.path)) as writer:
+            self.assertEqual(writer.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+            writer.execute("PRAGMA wal_autocheckpoint=0")
+            with writer:
+                record_completion(writer, day, "l1", "api", COUNTS)
+            writer.execute("BEGIN IMMEDIATE")
+            record_completion(writer, day, "l2", "api", COUNTS)
+            self.assertEqual(self.report()["totals"]["requests"], 1)
+            writer.commit()
+            self.assertEqual(self.report()["totals"]["requests"], 2)
+
+    def test_busy_account_is_distinct_from_zero_and_recovers(self):
+        self.workspace("active")
+        busy = self.workspace("locked")
+        with closing(sqlite3.connect(busy.path)) as holder:
+            holder.execute("BEGIN EXCLUSIVE")
+            locked = self.cli("--json")
+            self.assertEqual(locked.returncode, 3)
+            report = json.loads(locked.stdout)
+            self.assertFalse(report["complete"])
+            self.assertEqual(report["accounts"][1], {"name": "locked", "enabled": True,
+                                                      "state": "unavailable", "reason": "busy"})
+            self.assertEqual(report["accounts"][0]["totals"]["requests"], 0)
+            selected = self.cli("--json", "--user", "active")
+            self.assertEqual(selected.returncode, 0)
+        self.assertTrue(self.report()["complete"])
