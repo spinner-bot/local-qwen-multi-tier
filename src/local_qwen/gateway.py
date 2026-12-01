@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from .accounts import Accounts
 from .backend import Backend, Unavailable
 from .config import load_tiers
+from .context_window import discard_old_pairs, exceeded
 from .protocol import Completion
 from .http_limits import RequestLimits
 from .workspace_api import workspace_router
@@ -107,23 +108,14 @@ def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_
                     stack.push_async_callback(upstream.aclose)
                     break
                 try:
-                    context_error = False
-                    if upstream.status_code == 400:
-                        detail = (await upstream.aread()).decode("utf-8", errors="replace").lower()
-                        context_error = any(marker in detail for marker in
-                            ("maximum context length", "context_length_exceeded",
-                             "longer than the maximum model length"))
+                    context_error = upstream.status_code == 400 and exceeded(await upstream.aread())
                 finally:
                     await upstream.aclose()
                 if not context_error:
                     raise HTTPException(upstream.status_code, "模型拒绝请求，请检查参数或模型状态")
-                messages = payload["messages"]
-                if not managed_history or len(messages) <= 2:
+                drop = discard_old_pairs(payload["messages"]) if managed_history else 0
+                if not drop:
                     raise HTTPException(400, "输入超出模型窗口，请缩短问题、记忆或输出长度")
-                # Managed input is [system, (user, assistant)*, current user].
-                pairs = (len(messages) - 2) // 2
-                drop = (pairs + 1) // 2
-                del messages[1:1 + 2 * drop]
                 omitted += drop
             if body.stream:
                 return LeasedStream(upstream, stack.pop_all())
