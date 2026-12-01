@@ -4,13 +4,17 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
+from threading import Event
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
 from local_qwen.accounts import Accounts
 from local_qwen.gateway import create_app
+from local_qwen.memory_restore import commit_memories
 from test_scheduler import FakeBackend
 
 
@@ -197,3 +201,37 @@ class MemoryImportTests(unittest.TestCase):
             return {"type":"http.request","body":self.data}
         self.assertEqual(request(auth,revoked,query),401)
         self.assertFalse(self.path.exists())
+
+    def test_device_revoked_while_waiting_for_workspace_write_lock(self):
+        store = self.accounts.workspace(self.owner)
+        review = self.post().json()["revision"]
+        waiting = Event()
+        def ready(*args):
+            waiting.set()
+            return commit_memories(*args)
+        with ThreadPoolExecutor(1) as pool, closing(sqlite3.connect(store.path)) as holder:
+            holder.execute("BEGIN IMMEDIATE")
+            with patch("local_qwen.store.commit_memories", side_effect=ready):
+                job = pool.submit(self.post, revision=review, key="wait", token=self.device)
+                self.assertTrue(waiting.wait(3))
+                self.accounts.revoke_device("本人","平板")
+                holder.rollback()
+                self.assertEqual(job.result(timeout=4).status_code, 401)
+        self.assertEqual(store.memories(), [])
+        with closing(sqlite3.connect(store.path)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM memory_import_receipts").fetchone()[0], 0)
+
+    def test_revocation_before_commit_rolls_back_memories_and_replay_receipt(self):
+        store = self.accounts.workspace(self.owner)
+        review = self.post().json()["revision"]
+        def revoke_after_writes(db, owner, digest, expected, key, now, authorize):
+            def recheck():
+                if db.execute("SELECT count(*) FROM memory_import_receipts").fetchone()[0]:
+                    self.accounts.revoke_device("本人", "平板")
+                return authorize()
+            return commit_memories(db, owner, digest, expected, key, now, recheck)
+        with patch("local_qwen.store.commit_memories", side_effect=revoke_after_writes):
+            self.assertEqual(self.post(revision=review, key="auth", token=self.device).status_code, 401)
+        self.assertEqual(store.memories(), [])
+        self.assertEqual(store.memories("项目"), [])
+        self.assertEqual(self.post(revision=review, key="auth").json()["added"], 4)
