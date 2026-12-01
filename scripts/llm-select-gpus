@@ -13,13 +13,24 @@ else
 fi
 ((${#candidates[@]} > 0)) || { printf '未发现可用 NVIDIA GPU\n' >&2; exit 1; }
 
+lock_dir="${QWEN_GPU_LEASE_DIR:-/data/Users/zrh/run/llm/gpu-leases}"
+declare -A seen=()
 selected=()
 busy=()
 for gpu in "${candidates[@]}"; do
   [[ "$gpu" =~ ^[0-9]+$ ]] || { printf 'GPU 编号无效: %s\n' "$gpu" >&2; exit 2; }
-  memory=$(nvidia-smi --id="$gpu" --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null | tr -dc '0-9') || memory=""
+  [[ -z "${seen[$gpu]:-}" ]] || continue
+  seen[$gpu]=1
+  if [[ -e "$lock_dir/$gpu.lock" ]] && ! flock -ns "$lock_dir/$gpu.lock" true; then
+    busy+=("GPU${gpu}:已预留")
+    continue
+  fi
+  memory=$(nvidia-smi --id="$gpu" --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null | tr -d '[:space:]') || memory=""
   [[ "$memory" =~ ^[0-9]+$ ]] || { printf '无法读取 GPU%s 显存状态\n' "$gpu" >&2; continue; }
-  processes=$(nvidia-smi --id="$gpu" --query-compute-apps=pid,process_name,used_memory --format=csv,noheader 2>/dev/null || true)
+  if ! processes=$(nvidia-smi --id="$gpu" --query-compute-apps=pid,process_name,used_memory --format=csv,noheader 2>/dev/null); then
+    busy+=("GPU${gpu}:进程查询失败")
+    continue
+  fi
   if [[ "$allow_busy" == "--allow-busy" || ( "$memory" -le 2000 && -z "$processes" ) ]]; then
     selected+=("$gpu")
     ((${#selected[@]} >= count)) && break
