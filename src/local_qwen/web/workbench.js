@@ -164,6 +164,7 @@ async function historyPage(id, direction="", cursor=null) {
   for (const row of rows) {
     message(row, fragment, direction === "through" && row.id === cursor ? state.query : "");
   }
+  const firstAdded = fragment.firstElementChild;
   if (direction === "before") history.prepend(fragment);
   else if (direction === "after") history.append(fragment);
   else history.replaceChildren(fragment);
@@ -173,6 +174,7 @@ async function historyPage(id, direction="", cursor=null) {
   el("newer").hidden = el("latest").hidden = !state.after;
   el("history-nav").hidden = !state.before && !state.after;
   if (direction === "before" && first) history.scrollTop += first.getBoundingClientRect().top-top;
+  else if (direction === "after" && firstAdded) firstAdded.scrollIntoView({block:"start"});
   else if (direction === "through" && history.querySelector("mark")) {
     history.querySelector("mark").scrollIntoView({block:"center"});
   } else if (direction !== "after") history.scrollTop = history.scrollHeight;
