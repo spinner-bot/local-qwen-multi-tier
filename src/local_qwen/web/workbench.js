@@ -142,7 +142,10 @@ async function withdrawRequest(id, control) {
   }
 }
 el("queue-panel").ontoggle = () => {
-  if (el("queue-panel").open && state.token) refreshStatus().catch(error => notice(error.message));
+  const token = state.token;
+  if (el("queue-panel").open && token) refreshStatus().catch(error => {
+    if (token === state.token) notice(error.message);
+  });
 };
 async function refreshStatus() {
   const sequence = ++statusSequence;
