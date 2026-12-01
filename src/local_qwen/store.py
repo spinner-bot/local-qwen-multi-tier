@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 import uuid
 from contextlib import closing, contextmanager
@@ -27,6 +28,37 @@ def session_head(path: Path, session_id: str) -> dict | None:
                FROM sessions AS s WHERE s.id=?""", (session_id,)
         ).fetchone()
     return dict(row) if row else None
+
+
+class MemoryChanged(ValueError):
+    pass
+
+
+class MemoryFull(ValueError):
+    pass
+
+
+def memory_revision(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def check_memory_write(db, key, project, expected, limit=None):
+    if expected is None and limit is None:
+        return
+    db.execute("BEGIN IMMEDIATE")
+    table = "project_memories" if project else "memories"
+    scope = "project=? AND " if project else ""
+    params = (project,) if project else ()
+    row = db.execute(f"SELECT value FROM {table} WHERE {scope}key=?", (*params, key)).fetchone()
+    if expected is not None:
+        current = memory_revision(row["value"]) if row else "absent"
+        if expected != current:
+            raise MemoryChanged("此记忆已在其他终端更改，请核对当前内容")
+    if row is None and limit is not None:
+        where = " WHERE project=?" if project else ""
+        count = db.execute(f"SELECT count(*) FROM {table}{where}", params).fetchone()[0]
+        if count >= limit:
+            raise MemoryFull(f"此范围已保存 {limit} 条记忆")
 
 
 class ConversationStore:
@@ -234,12 +266,13 @@ class ConversationStore:
             db.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
             db.execute("UPDATE sessions SET title = '', updated_at = ? WHERE id = ?", (_now(), session_id))
 
-    def remember(self, key: str, value: str, project: str = "") -> None:
+    def remember(self, key: str, value: str, project: str = "", *, expected=None, limit=None) -> None:
         key, value = key.strip(), value.strip()
         if not key or not value:
             raise ValueError("memory key and value must both be non-empty")
         now = _now()
         with self._connect() as db:
+            check_memory_write(db, key, project, expected, limit)
             if project:
                 db.execute("""INSERT INTO project_memories VALUES (?,?,?)
                     ON CONFLICT(project,key) DO UPDATE SET value=excluded.value""",
@@ -251,12 +284,14 @@ class ConversationStore:
                 (key, value, now, now),
             )
 
-    def forget(self, key: str, project: str = "") -> bool:
+    def forget(self, key: str, project: str = "", *, expected=None) -> bool:
+        key = key.strip()
         with self._connect() as db:
+            check_memory_write(db, key, project, expected)
             if project:
                 return bool(db.execute("DELETE FROM project_memories WHERE project=? AND key=?",
-                                       (project, key.strip())).rowcount)
-            cursor = db.execute("DELETE FROM memories WHERE key = ?", (key.strip(),))
+                                       (project, key)).rowcount)
+            cursor = db.execute("DELETE FROM memories WHERE key = ?", (key,))
         return cursor.rowcount > 0
 
     def memories(self, project: str = "") -> list[dict[str, str]]:

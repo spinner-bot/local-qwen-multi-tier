@@ -17,6 +17,10 @@ scripts/qwen-manager serve
 
 `rotate 用户名` 换发令牌，`revoke 用户名` 撤销后续访问。管理数据默认位于 `/data/Users/zrh/run/llm/manager`，可通过 `QWEN_MANAGER_HOME` 指定。个人数据按内部用户 ID 分库保存，原有 CLI 的历史库独立保留。项目记忆限同一用户、同名项目；个人记忆用于该用户的所有会话。项目同名记忆优先。
 
+在两台设备上编辑同一条记忆时，网页会检查上次读到的内容。发生冲突会保留草稿并显示服务器现值。核对后可保存草稿，或点列表中的「编辑」采用服务器现值。删除前也会检查内容。个人和各项目的容量分别为 32 条，在已满的范围仍可修改已有记忆。
+
+自动化客户端可通过 `GET /api/memories` 读取条目的 `revision`，在 `PUT` 或 `DELETE /api/memories` 时传入请求头 `X-Memory-Revision`。版本为已保存内容的 SHA-256，相同内容的版本相同。新建时传 `absent` 表示要求该名称为空缺。条件不满足返回 HTTP 412。命令行的 `remember` 和 `forget` 支持 `--if-revision`，省略时沿用原有直接写入行为。
+
 网关每次保留一个活动模型，处理中的请求结束后才切换层级。每个身份默认最多 4 个在途请求，全局最多 32 个。本机管理员用 `scripts/qwen-manager users` 查看账号，用 `scripts/qwen-manager access alice --models l1,l2 --limit 2` 分配层级和额度。`--models none` 保留查阅个人数据的权限，`--models all` 开放全部层级。超额返回 HTTP 429，GPU 不足返回 503。可用 `--idle-seconds` 调整回收时间，`--port` 和 `--backend-port` 调整管理及后台端口。管理员可用 `LLM_GPU_POOL` 缩小空闲卡候选范围。
 
 远端命令行只需 Python 3，可以将 `scripts/qwen-remote` 单独复制到其他电脑。建立同一 SSH 隧道后执行以下命令；每次从终端隐藏输入令牌，也可以指定 `--token-file` 或设置 `QWEN_MANAGER_TOKEN`。
@@ -30,7 +34,8 @@ scripts/qwen-remote sessions
 scripts/qwen-remote sessions --search '误差系数'
 scripts/qwen-remote chat --session <会话ID> --prompt '继续刚才的话题'
 scripts/qwen-remote history <会话ID>
-scripts/qwen-remote remember --project 研发 术语 '本项目对该术语的说明'
+scripts/qwen-remote remember --project 研发 术语 '本项目对该术语的说明' --if-revision absent
+scripts/qwen-remote --json memories --project 研发
 ```
 
 工作台等待首段回答时，会显示本次请求的排队序号或模型加载状态。在另一终端使用同一账号运行 `scripts/qwen-remote status` 也能查看进度。API 的 `GET /api/status` 保留全站活动数和等待数，`requests` 仅列出当前账号的在途请求。

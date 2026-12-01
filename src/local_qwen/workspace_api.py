@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field, StringConstraints
 
 from .protocol import Completion
+from .store import MemoryChanged, MemoryFull, memory_revision
 from .turn_stream import NDJSON, OwnedStream, replay_turn, stream_turn
 
 
@@ -14,6 +15,7 @@ Project = Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)
 Key = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 Content = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=24000)]
 Cursor = Annotated[int | None, Query(ge=1, le=2**63 - 1)]
+ExpectedRevision = Annotated[str | None, Header(alias="X-Memory-Revision", pattern=r"^(absent|[0-9a-f]{64})$")]
 
 
 class NewSession(BaseModel):
@@ -137,19 +139,25 @@ def workspace_router(accounts, identity, open_completion, tiers):
 
     @router.get("/memories")
     def memories(project: Project = "", store=Depends(space)):
-        return store.memories(project)
+        return [{**row, "revision": memory_revision(row["value"])} for row in store.memories(project)]
 
     @router.put("/memories")
-    async def save(body: Memory, store=Depends(space)):
-        items = store.memories(body.project)
-        if len(items) >= 32 and all(it["key"] != body.key for it in items):
-            raise HTTPException(409, "此范围已保存 32 条记忆")
-        store.remember(body.key, body.value, body.project)
-        return body
+    def save(body: Memory, expected: ExpectedRevision = None, store=Depends(space)):
+        try:
+            store.remember(body.key, body.value, body.project, expected=expected, limit=32)
+        except MemoryChanged as exc:
+            raise HTTPException(412, str(exc)) from exc
+        except MemoryFull as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return {**body.model_dump(), "revision": memory_revision(body.value)}
 
     @router.delete("/memories", status_code=204)
-    def forget(key: Key, project: Project = "", store=Depends(space)):
-        if not store.forget(key, project):
+    def forget(key: Key, project: Project = "", expected: ExpectedRevision = None, store=Depends(space)):
+        try:
+            removed = store.forget(key, project, expected=expected)
+        except MemoryChanged as exc:
+            raise HTTPException(412, str(exc)) from exc
+        if not removed:
             raise HTTPException(404, "记忆不存在")
 
     return router
