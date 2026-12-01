@@ -35,6 +35,10 @@ OBJECTS = {
         branch_id TEXT UNIQUE REFERENCES sessions(id) ON DELETE SET NULL,
         PRIMARY KEY (source_id, request_key)
     )""",
+    "import_receipts": """CREATE TABLE IF NOT EXISTS import_receipts (
+        request_key TEXT PRIMARY KEY, digest TEXT NOT NULL, tier TEXT NOT NULL,
+        session_id TEXT UNIQUE REFERENCES sessions(id) ON DELETE SET NULL
+    )""",
     "project_memories": """CREATE TABLE IF NOT EXISTS project_memories (
         project TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
         PRIMARY KEY (project, key)
