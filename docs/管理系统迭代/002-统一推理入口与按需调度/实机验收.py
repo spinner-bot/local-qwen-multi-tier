@@ -17,6 +17,7 @@ from local_qwen.gateway import create_app
 CPU_ADAPTER = r'''#!/usr/bin/env python3
 import json, os, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
+os.environ["CUDA_VISIBLE_DEVICES"] = ""
 import torch
 from transformers import AutoModelForImageTextToText, AutoTokenizer
 torch.set_num_threads(4)
@@ -61,7 +62,8 @@ def main():
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         with patch.dict(os.environ, {"VLLM_BIN":str(adapter), "PATH":str(root)+":"+os.environ["PATH"],
-                                     "LLM_GPU_POOL":"0", "CUDA_VISIBLE_DEVICES":""}):
+                                     "LLM_GPU_POOL":"0", "QWEN_GPU_LEASE_DIR":str(root / "leases"),
+                                     "CUDA_VISIBLE_DEVICES":""}):
             accounts = Accounts(root / "state")
             auth = {"Authorization":"Bearer " + accounts.issue("验收")}
             try:
