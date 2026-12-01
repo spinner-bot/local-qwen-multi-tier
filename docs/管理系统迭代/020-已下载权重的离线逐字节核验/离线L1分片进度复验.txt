@@ -1,0 +1,5 @@
+l1 [1/2] model.safetensors-00001-of-00002.safetensors
+l1 [2/2] model.safetensors-00002-of-00002.safetensors
+OK l1: 2 个索引分片，读取 9342816694 字节，27.69 秒
+仅有未启用回环设备的独立网络空间，命令返回 0。
+全部 11 份文件逐项一致，模型版本和读取字节数一致。
