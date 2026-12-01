@@ -50,6 +50,7 @@ def verify(tab, accounts, token, url):
                     tab.call("Input.dispatchKeyEvent",type="keyDown",text="\r",**enter)
                     tab.call("Input.dispatchKeyEvent",type="keyUp",**enter)
                     tab.wait("el('queue-empty').hidden===false && el('notice').textContent.includes('已撤回')")
+                    tab.wait("document.activeElement===el('queue-panel').querySelector('summary')")
                     out, err = origin.communicate(timeout=5)
                     assert origin.returncode != 0 and "撤回" in err and not out.strip()
                     assert tab.js("el('prompt').value") == "本页独立草稿"
