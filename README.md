@@ -34,6 +34,7 @@ scripts/qwen-remote check l1 l3q
 scripts/qwen-remote --json check --all > model-check.json
 scripts/qwen-remote status
 scripts/qwen-remote status --session <会话ID>
+scripts/qwen-remote withdraw <请求ID>
 scripts/qwen-remote chat --model l2 --project 研发
 scripts/qwen-remote sessions
 scripts/qwen-remote sessions --search '误差系数'
@@ -58,6 +59,10 @@ scripts/qwen-remote --json memories --project 研发
 报告按层级保存实际回答、请求编号、端到端毫秒数及流式首段正文到达时间。普通请求的耗时可能含排队和冷启动。所有指定层级均完成两项检查时退出码为 0。若仅含通过和资源待测且至少一个待测，退出码为 3。有模型启动失败、回答不符或流提前中断时退出码为 1。验收过程中按 Ctrl+C 会输出已完成的分项和未开始的层级，退出码为 130。程序可从 503 的 `insufficient_gpus` 和 429 的 `queue_full` 识别待测原因。
 
 工作台等待首段回答时，会显示本次请求的排队序号或模型加载状态。在另一终端使用同一账号运行 `scripts/qwen-remote status` 也能查看进度。API 的 `GET /api/status` 保留全站活动数和等待数，`requests` 仅列出当前账号的在途请求。
+
+要从另一台设备撤回自己的排队请求，在工作台展开「我的推理请求」，核对模型和编号后点「撤回排队」。命令行可从 `status` 复制请求编号，执行 `qwen-remote withdraw <请求ID>`。撤回成功即释放该请求的并发名额，原终端收到 HTTP 409（`request_withdrawn`）。会话保留已有问答，稍后可用原请求键重试。
+
+程序集成可调用 `DELETE /api/queue/{request_id}`。成功返回 HTTP 200 和 `state=withdrawn`。若已开始加载或推理，控制端收到 HTTP 409（`request_already_admitted`）和实际阶段，原请求继续执行。其他账号的编号、已结束的请求和未知编号统一返回 HTTP 404。
 
 | 请求字段 | 含义 |
 |---|---|

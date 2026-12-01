@@ -350,6 +350,8 @@ def main():
     check = sub.add_parser("check", help="通过网关实际运行普通与流式问答验收")
     check.add_argument("tiers", nargs="*", help="要依次验证的层级")
     check.add_argument("--all", dest="all_models", action="store_true", help="依次验证本账号的全部模型")
+    withdraw = sub.add_parser("withdraw", help="撤回本账号尚在排队的请求")
+    withdraw.add_argument("request_id", help="status 显示的请求编号")
     status_parser = sub.add_parser("status")
     status_parser.add_argument("--session", help="同时检查此会话的最新已提交消息编号")
     sessions = sub.add_parser("sessions")
@@ -414,6 +416,12 @@ def main():
         elif args.cmd == "models":
             rows = api.call("/v1/models")["data"]
             emit(rows if args.json else [[r["id"]] for r in rows],args.json)
+        elif args.cmd == "withdraw":
+            result = api.call("/api/queue/" + quote(args.request_id, safe=""), "DELETE")
+            if args.json:
+                emit(result, True)
+            else:
+                print("已撤回排队请求", result["id"])
         elif args.cmd == "status":
             path = "/api/status"
             if args.session:
