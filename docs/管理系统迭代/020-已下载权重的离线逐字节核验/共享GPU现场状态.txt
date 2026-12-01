@@ -1,0 +1,18 @@
+2026-12-01T19:02:15.786370+00:00
+index, memory.used [MiB], memory.total [MiB], utilization.gpu [%]
+0, 30746 MiB, 40960 MiB, 100 %
+1, 26034 MiB, 40960 MiB, 100 %
+2, 25972 MiB, 40960 MiB, 100 %
+3, 26028 MiB, 40960 MiB, 100 %
+4, 26008 MiB, 40960 MiB, 100 %
+5, 26052 MiB, 40960 MiB, 100 %
+6, 26052 MiB, 40960 MiB, 100 %
+7, 26048 MiB, 40960 MiB, 100 %
+0 busy
+1 busy
+2 busy
+3 busy
+4 busy
+5 busy
+6 busy
+7 busy

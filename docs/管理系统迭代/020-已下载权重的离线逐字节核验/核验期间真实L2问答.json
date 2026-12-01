@@ -1,0 +1,38 @@
+{
+  "started_at": "2026-12-01T18:56:40+00:00",
+  "catalogue_sampled_at": "2026-12-01T18:56:40+00:00",
+  "results": [
+    {
+      "id": "l2",
+      "checkpoint": "Qwen3.5-9B",
+      "weights": "ready",
+      "required_gpus": 1,
+      "status": "passed",
+      "checks": [
+        {
+          "case": "json_arithmetic",
+          "status": "passed",
+          "http_status": 200,
+          "request_id": "c56aeef8979e4bbfb5702f7ce336694b",
+          "answer": "2\n",
+          "elapsed_ms": 28556.86
+        },
+        {
+          "case": "stream_context",
+          "status": "passed",
+          "http_status": 200,
+          "request_id": "058344cf80774b499acf0347ff9fc81f",
+          "first_content_ms": 12032.1,
+          "answer": "琥珀\n",
+          "elapsed_ms": 19295.18
+        }
+      ]
+    }
+  ],
+  "counts": {
+    "passed": 1,
+    "failed": 0,
+    "deferred": 0
+  },
+  "backend": "transformers_cpu"
+}

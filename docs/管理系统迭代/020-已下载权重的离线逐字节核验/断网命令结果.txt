@@ -1,0 +1,9 @@
+network interfaces: lo (down); GPU visibility disabled
+verify-models --deep --all --json --progress exit 0 verified
+verify-models --all exit 0
+verify-models --deep --all --json --progress exit 1 mismatch
+verify-models --deep --all --json --progress exit 1 mismatch
+verify-models --deep --all --json --progress exit 1 unverified
+verify-models --deep --all --json --progress exit 0 verified
+verify-models --deep --all l1 exit 2
+PASS
