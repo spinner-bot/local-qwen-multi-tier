@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
 
+from .usage import record_completion, usage_report
 from .workspace_schema import ensure_workspace_schema
 
 
@@ -59,6 +60,10 @@ def public_message(row):
     if "history_total_turns" in result:
         result["history_context"] = {"total_turns": result.pop("history_total_turns"),
                                      "included_turns": result.pop("history_included_turns")}
+    if "prompt_tokens" in result:
+        prompt = result.pop("prompt_tokens")
+        completion = result.pop("completion_tokens")
+        result["usage"] = {"prompt_tokens":prompt, "completion_tokens":completion, "total_tokens":prompt+completion}
     return result
 
 
@@ -185,9 +190,9 @@ class ConversationStore:
             if not created.rowcount:
                 return None
             db.execute("""INSERT INTO messages(session_id,role,content,created_at,finish_reason,
-                                             history_total_turns,history_included_turns,origin_tier)
+                                             history_total_turns,history_included_turns,prompt_tokens,completion_tokens,origin_tier)
                           SELECT ?,m.role,m.content,m.created_at,m.finish_reason,
-                                 m.history_total_turns,m.history_included_turns,
+                                 m.history_total_turns,m.history_included_turns,m.prompt_tokens,m.completion_tokens,
                                  CASE WHEN m.role='assistant' THEN COALESCE(m.origin_tier,s.tier) END
                           FROM messages m JOIN sessions s ON s.id=m.session_id
                           WHERE m.session_id=? ORDER BY m.id""", (branch_id, source_id))
@@ -279,14 +284,15 @@ class ConversationStore:
 
     def receipt(self, session_id: str, request_key: str):
         with self._connect() as db:
-            row = db.execute("""SELECT r.fingerprint, r.omitted_turns, m.content, m.finish_reason,
+            row = db.execute("""SELECT r.fingerprint, r.omitted_turns, m.content, m.finish_reason, m.prompt_tokens, m.completion_tokens,
                 m.history_total_turns, m.history_included_turns FROM turn_receipts r
                 JOIN messages m ON m.id=r.answer_id WHERE r.session_id=? AND r.request_key=?""", (session_id, request_key)).fetchone()
         return public_message(row) if row else None
 
     def append_turn(self, session_id: str, user_text: str, assistant_text: str,
                     *, request_key: str = "", fingerprint: str = "", omitted_turns: int = 0,
-                    finish_reason: str | None = None, history_context: dict[str, int] | None = None) -> None:
+                    finish_reason: str | None = None, history_context: dict[str, int] | None = None,
+                    usage_model: str | None = None, usage: dict | None = None) -> None:
         now = _now()
         total = history_context["total_turns"] if history_context is not None else None
         included = history_context["included_turns"] if history_context is not None else None
@@ -298,15 +304,28 @@ class ConversationStore:
                 raise KeyError(f"unknown conversation session {session_id}")
             db.executemany(
                 """INSERT INTO messages(session_id, role, content, created_at, finish_reason,
-                                        history_total_turns, history_included_turns) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                                        history_total_turns, history_included_turns, prompt_tokens, completion_tokens)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 [
-                    (session_id, "user", user_text, now, None, None, None),
-                    (session_id, "assistant", assistant_text, now, finish_reason, total, included),
+                    (session_id, "user", user_text, now, None, None, None, None, None),
+                    (session_id, "assistant", assistant_text, now, finish_reason, total, included,
+                     usage["prompt_tokens"] if usage else None, usage["completion_tokens"] if usage else None),
                 ],
             )
             if request_key:
                 db.execute("""INSERT INTO turn_receipts(session_id,request_key,fingerprint,answer_id,omitted_turns)
                     VALUES (?,?,?,last_insert_rowid(),?)""", (session_id, request_key, fingerprint, omitted_turns))
+
+            if usage_model is not None:
+                record_completion(db, now[:10], usage_model, "workspace", usage)
+
+    def record_api_completion(self, model: str, usage: dict | None):
+        with self._connect() as db:
+            record_completion(db, _now()[:10], model, "api", usage)
+
+    def personal_usage(self, days: int):
+        with self._connect() as db:
+            return usage_report(db, datetime.now(timezone.utc).date(), days)
 
     def history(self, session_id: str, limit: int = 40) -> list[dict[str, str]]:
         with self._connect() as db:
@@ -330,7 +349,7 @@ class ConversationStore:
 
     def messages_after(self, session_id: str, after: int, limit: int) -> list[dict]:
         with self._connect() as db:
-            rows = db.execute("""SELECT id, role, content, created_at, origin_tier, finish_reason,
+            rows = db.execute("""SELECT id, role, content, created_at, origin_tier, finish_reason, prompt_tokens, completion_tokens,
                                      history_total_turns, history_included_turns FROM messages
                 WHERE session_id=? AND id>? ORDER BY id LIMIT ?""",
                 (session_id, after, limit)).fetchall()
@@ -357,7 +376,7 @@ class ConversationStore:
                 predicate += f" AND id {operator} ?"
                 params.append(cursor)
             order = "ASC" if after is not None else "DESC"
-            rows = db.execute("SELECT id,role,content,created_at,origin_tier,finish_reason,"
+            rows = db.execute("SELECT id,role,content,created_at,origin_tier,finish_reason,prompt_tokens,completion_tokens,"
                               f"history_total_turns,history_included_turns FROM messages WHERE {predicate} "
                               f"ORDER BY id {order} LIMIT ?", [*params, limit]).fetchall()
             if after is None:
