@@ -63,6 +63,7 @@ class GpuSelectorTests(unittest.TestCase):
         try:
             self.assertEqual(holder.stdout.readline().strip(), "2")
             self.assertEqual(self.run_selector(1,"2,3").stdout.strip(), "3")
+            self.assertEqual(self.run_selector("--inspect", "2,3").stdout.splitlines(), ["2 busy", "3 idle"])
             self.assertNotEqual(self.run_selector(2,"2,3").returncode, 0)
         finally:
             holder.terminate()
@@ -78,10 +79,7 @@ class GpuSelectorTests(unittest.TestCase):
         fake = self.bin_dir / "nvidia-smi"
         fake.write_text("#!/bin/sh\ncase \"$*\" in *memory.used*) echo 100;; *) exit 1;; esac\n")
         self.assertEqual(self.run_selector("--inspect", "2").stdout, "2 unknown\n")
-        fake.unlink()
-        self.env["PATH"] = str(self.bin_dir)+":/usr/bin:/bin"
         fake.write_text("#!/bin/sh\nexit 1\n")
-        fake.chmod(0o755)
         self.assertEqual(self.run_selector("--inspect", "3").stdout, "3 unknown\n")
 
     def test_fails_when_pool_has_too_few_free_cards(self):
