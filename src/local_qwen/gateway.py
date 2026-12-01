@@ -8,7 +8,7 @@ from contextlib import AsyncExitStack, asynccontextmanager, suppress
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 from .accounts import Accounts
 from .backend import Backend, Unavailable
@@ -16,21 +16,9 @@ from .config import load_tiers
 from .context_window import discard_old_pairs, exceeded
 from .protocol import Completion
 from .http_limits import RequestLimits
+from .turn_stream import OwnedStream
 from .workspace_api import workspace_router
 from .scheduler import Capacity, Scheduler
-
-
-class LeasedStream(StreamingResponse):
-    def __init__(self, upstream, stack):
-        super().__init__(upstream.aiter_bytes(), media_type="text/event-stream",
-                         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
-        self.stack = stack
-
-    async def __call__(self, scope, receive, send):
-        try:
-            await super().__call__(scope, receive, send)
-        finally:
-            await self.stack.aclose()
 
 
 def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_port=8129):
@@ -90,7 +78,8 @@ def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_
         return {"object": "list", "data": [{"id": t.name, "object": "model",
                 "owned_by": "local", "created": 0} for t in tiers.values() if user.permits(t.name)]}
 
-    async def forward(body, user, *, managed_history=False):
+    @asynccontextmanager
+    async def open_completion(body, user, *, managed_history=False):
         tier = tiers.get(body.model)
         if not tier:
             raise HTTPException(404, "未知模型")
@@ -117,18 +106,21 @@ def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_
                 if not drop:
                     raise HTTPException(400, "输入超出模型窗口，请缩短问题、记忆或输出长度")
                 omitted += drop
-            if body.stream:
-                return LeasedStream(upstream, stack.pop_all())
-            return Response(await upstream.aread(), media_type="application/json",
-                            headers={"X-Omitted-History-Turns":str(omitted)})
+            yield upstream, omitted
 
     @app.post("/v1/chat/completions")
     async def complete(body: Completion, user=Depends(identity)):
-        response = await forward(body, user)
-        response.headers["X-Request-ID"] = uuid.uuid4().hex
-        return response
+        async with AsyncExitStack() as resources:
+            upstream, _ = await resources.enter_async_context(open_completion(body, user))
+            if body.stream:
+                response = OwnedStream(upstream.aiter_bytes(), resources.pop_all(),
+                                       media_type="text/event-stream")
+            else:
+                response = Response(await upstream.aread(), media_type="application/json")
+            response.headers["X-Request-ID"] = uuid.uuid4().hex
+            return response
 
-    app.include_router(workspace_router(accounts, identity, forward, tiers))
+    app.include_router(workspace_router(accounts, identity, open_completion, tiers))
     assets = Path(__file__).with_name("web")
     app.mount("/assets", StaticFiles(directory=assets), name="assets")
 

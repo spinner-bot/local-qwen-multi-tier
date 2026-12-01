@@ -11,6 +11,7 @@ function notice(message) {
 }
 function logout() {
   clearInterval(state.timer);
+  if (state.abort) state.abort.abort();
   Object.assign(state, {token:"", session:null, sessions:[], retry:null});
   el("workspace").hidden = el("logout").hidden = true;
   el("login").hidden = false;
@@ -23,15 +24,20 @@ function logout() {
   el("scope").replaceChildren(new Option("个人", ""));
   el("token").focus();
 }
-async function api(path, method="GET", data, signal, headers={}) {
+async function request(path, method, data, signal, headers={}) {
+  const token = state.token;
   const response = await fetch(path, {method, signal, cache:"no-store",
-    headers:{Authorization:"Bearer "+state.token, "Content-Type":"application/json", ...headers},
+    headers:{Authorization:"Bearer "+token, "Content-Type":"application/json", ...headers},
     body:data === undefined ? undefined : JSON.stringify(data)});
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
-    if (response.status === 401) logout();
+    if (response.status === 401 && token === state.token) logout();
     throw new Error(typeof error.detail === "string" ? error.detail : "请求失败 ("+response.status+")");
   }
+  return response;
+}
+async function api(path, method="GET", data) {
+  const response = await request(path, method, data);
   if (response.status !== 204) return response.json();
 }
 async function action(job) {
@@ -85,6 +91,7 @@ function message(row) {
   label.textContent = row.role === "user" ? "你" : "Qwen";
   item.append(label, document.createTextNode(row.content));
   el("messages").append(item);
+  return item;
 }
 async function listMemories() {
   const project = el("scope").value;
@@ -162,22 +169,68 @@ el("remove").onclick=() => action(async () => {
   el("key").value=el("value").value="";
   await list(); await listMemories();
 });
+async function readAnswer(response, append) {
+  if (!response.body) throw new Error("浏览器无法读取模型回复。");
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8", {fatal:true});
+  let buffer = "";
+  try {
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) throw new Error("连接已中断，可重试原问题或刷新会话查看记录。");
+      buffer += decoder.decode(chunk.value, {stream:true});
+      let end;
+      while ((end = buffer.indexOf("\n")) !== -1) {
+        const event = JSON.parse(buffer.slice(0,end));
+        buffer = buffer.slice(end+1);
+        if (event.type === "done") return event;
+        if (event.type === "error") throw new Error(event.detail);
+        if (event.type !== "delta" || typeof event.text !== "string") throw new Error("回复格式无效");
+        append(event.text);
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
 form("compose",async () => {
   const content=el("prompt").value.trim();
   if (!content || !state.session) return;
   const id=state.session.id;
   state.abort=new AbortController();
   el("cancel").hidden=false; el("pending").textContent="正在等待模型回答…";
+  const history = el("messages");
+  const question = message({role:"user", content});
+  const preview = message({role:"assistant", content:""});
+  preview.setAttribute("aria-busy","true");
+  history.scrollTop=history.scrollHeight;
+  let committed = false;
   try {
     if (!state.retry || state.retry.id!==id || state.retry.content!==content) {
       state.retry={id,content,key:crypto.randomUUID()};
     }
-    const answer = await api("/api/sessions/"+id+"/turns","POST",{content},state.abort.signal,
-              {"Idempotency-Key":state.retry.key});
+    const response = await request("/api/sessions/"+id+"/turns","POST",{content},state.abort.signal,
+                {"Accept":"application/x-ndjson", "Idempotency-Key":state.retry.key});
+    const answer = await readAnswer(response, text => {
+      const follow = history.scrollHeight-history.scrollTop-history.clientHeight < 40;
+      preview.lastChild.appendData(text);
+      el("pending").textContent="正在回答…";
+      if (follow) history.scrollTop=history.scrollHeight;
+    });
+    committed=true;
+    preview.removeAttribute("aria-busy");
+    el("prompt").value="";
     state.retry=null;
     if (answer.omitted_history_turns) notice("本次回答少带入了 "+answer.omitted_history_turns+" 轮较早对话，历史记录已保留。");
-    await list(); await openSession(id);
+    await list();
+    const current=state.sessions.find(session => session.id === id);
+    if (current && state.session && state.session.id === id) {
+      state.session=current;
+      el("title").textContent=current.title || "新会话";
+    }
   } finally {
+    if (!committed) { question.remove(); preview.remove(); }
     state.abort=null; el("cancel").hidden=true; el("pending").textContent="";
   }
 });
