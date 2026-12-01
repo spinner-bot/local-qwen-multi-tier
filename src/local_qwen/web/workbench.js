@@ -246,9 +246,13 @@ async function refreshProjects(append=false) {
   let rows;
   try { rows = await api("/api/projects?"+params); }
   catch (error) {
+    if (error instanceof LoginChanged) throw error;
     if (sequence !== projectSequence) return;
-    if (error.status !== 404 || state.project !== null) throw error;
-    el("project-filter-label").hidden = el("more-projects").hidden = true;
+    if (error.status === 404 && state.project === null) {
+      el("project-filter-label").hidden = el("more-projects").hidden = true;
+    } else {
+      notice("项目目录未刷新，点击「查找」可重试。"+error.message);
+    }
     return;
   }
   if (sequence !== projectSequence) return;
