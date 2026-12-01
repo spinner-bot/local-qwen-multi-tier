@@ -30,6 +30,14 @@ def session_head(path: Path, session_id: str) -> dict | None:
     return dict(row) if row else None
 
 
+class ForkConflict(ValueError):
+    pass
+
+
+class ForkDeleted(ValueError):
+    pass
+
+
 class MemoryChanged(ValueError):
     pass
 
@@ -98,6 +106,12 @@ class ConversationStore:
                     answer_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
                     PRIMARY KEY (session_id, request_key)
                 );
+                CREATE TABLE IF NOT EXISTS fork_receipts (
+                    source_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                    request_key TEXT NOT NULL, tier TEXT NOT NULL,
+                    branch_id TEXT UNIQUE REFERENCES sessions(id) ON DELETE SET NULL,
+                    PRIMARY KEY (source_id, request_key)
+                );
                 CREATE TABLE IF NOT EXISTS project_memories (
                     project TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
                     PRIMARY KEY (project, key)
@@ -136,6 +150,39 @@ class ConversationStore:
                 (session_id, tier.lower(), now, now, project),
             )
         return session_id
+
+    def fork_session(self, source_id: str, tier: str, request_key: str = "") -> tuple[dict, bool] | None:
+        """Create an independent committed snapshot, or return the branch from a prior request."""
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if request_key:
+                receipt = db.execute("SELECT tier, branch_id FROM fork_receipts WHERE source_id=? AND request_key=?",
+                                     (source_id, request_key)).fetchone()
+                if receipt:
+                    if receipt["tier"] != tier:
+                        raise ForkConflict("这个分支请求键已用于其他模型")
+                    if receipt["branch_id"] is None:
+                        raise ForkDeleted("此请求创建的分支已删除")
+                    row = db.execute("SELECT * FROM sessions WHERE id=?", (receipt["branch_id"],)).fetchone()
+                    return dict(row), False
+
+            branch_id = uuid.uuid4().hex[:12]
+            now = _now()
+            created = db.execute(
+                """INSERT INTO sessions(id,tier,title,project,created_at,updated_at)
+                   SELECT ?,?,title,project,?,? FROM sessions WHERE id=?""",
+                (branch_id, tier, now, now, source_id),
+            )
+            if not created.rowcount:
+                return None
+            db.execute("""INSERT INTO messages(session_id,role,content,created_at)
+                          SELECT ?,role,content,created_at FROM messages
+                          WHERE session_id=? ORDER BY id""", (branch_id, source_id))
+            if request_key:
+                db.execute("INSERT INTO fork_receipts(source_id,request_key,tier,branch_id) VALUES (?,?,?,?)",
+                           (source_id, request_key, tier, branch_id))
+            row = db.execute("SELECT * FROM sessions WHERE id=?", (branch_id,)).fetchone()
+            return dict(row), True
 
     def session(self, session_id: str) -> dict | None:
         with self._connect() as db:
