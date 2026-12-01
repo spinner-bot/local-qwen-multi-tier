@@ -53,7 +53,8 @@ class Framing(unittest.TestCase):
 
 
 class PendingAnswer(httpx.AsyncByteStream):
-    def __init__(self, release, closed):
+    def __init__(self, release, closed, first_sent):
+        self.first_sent = first_sent
         self.release = release
         self.closed = closed
 
@@ -62,6 +63,7 @@ class PendingAnswer(httpx.AsyncByteStream):
             obj = {"choices":[{"delta":{"content":text}, "finish_reason":reason}]}
             return ("data: " + json.dumps(obj, ensure_ascii=False) + "\n\n").encode()
         yield event("开头", None)
+        self.first_sent.set()
         while not self.release.is_set():
             await asyncio.sleep(.01)
         yield event("结尾", "stop")
@@ -81,19 +83,27 @@ class RemoteStreamChat(unittest.TestCase):
         self.sid = self.store.create_session("l1")
         self.env = {**os.environ, "QWEN_MANAGER_TOKEN":token}
         self.release, self.closed = threading.Event(), threading.Event()
+        self.first_sent = threading.Event()
+        self.drop_ack = False
         self.calls = []
         def reply(request):
             data = json.loads(request.content)
             self.calls.append(data["stream"])
             if data["stream"]:
-                return httpx.Response(200, stream=PendingAnswer(self.release, self.closed))
+                return httpx.Response(200, stream=PendingAnswer(self.release, self.closed, self.first_sent))
             return httpx.Response(200, json={"choices":[{"message":{"content":"整段"}}]})
         listener = socket.socket()
         self.addCleanup(listener.close)
         listener.bind(("127.0.0.1", 0))
         self.cli = [CLI, "--url", f"http://127.0.0.1:{listener.getsockname()[1]}"]
         app = create_app(accounts, FakeBackend(), transport=httpx.MockTransport(reply))
-        server = uvicorn.Server(uvicorn.Config(app, log_level="error", access_log=False))
+        async def wire(scope, receive, send):
+            async def forward(message):
+                if self.drop_ack and message["type"] == "http.response.body" and b'"type": "done"' in message.get("body", b""):
+                    message = {**message, "body": b""}
+                await send(message)
+            await app(scope, receive, forward)
+        server = uvicorn.Server(uvicorn.Config(wire, log_level="error", access_log=False))
         worker = threading.Thread(target=server.run, kwargs={"sockets":[listener]}, daemon=True)
         worker.start()
         def shutdown():
@@ -157,6 +167,26 @@ class RemoteStreamChat(unittest.TestCase):
             self.assertEqual((reply["session"], reply["request_key"]), (self.sid, key))
         self.assertEqual(self.calls, [True, True])
         self.assertEqual([row["content"] for row in self.store.history(self.sid)], ["原题","开头结尾"])
+
+    def test_lost_commit_ack_emits_no_json_and_reuses_saved_answer(self):
+        args = ["chat", "--stream", "--session", self.sid, "--prompt", "确认"]
+        self.drop_ack = True
+        proc = self.start(["--json", *args], stdout=subprocess.PIPE)
+        self.assertTrue(self.first_sent.wait(4))
+        self.assertFalse(select.select([proc.stdout], [], [], .1)[0])
+        self.release.set()
+        output, error = proc.communicate(timeout=5)
+        self.assertEqual(proc.returncode, 1)
+        self.assertEqual(output, b"")
+        self.assertIn("未收到本轮提交回执", error.decode())
+        key = re.search(r"--request-key ([0-9a-f]{32})", error.decode()).group(1)
+        self.assertEqual(len(self.store.history(self.sid)), 2)
+        self.drop_ack = False
+        retry = subprocess.run([*self.cli, "--json", *args, "--request-key", key], env=self.env,
+                               capture_output=True, text=True, check=True, timeout=5)
+        self.assertEqual(json.loads(retry.stdout)["content"], "开头结尾")
+        self.assertEqual(self.calls, [True])
+        self.assertEqual(len(self.store.history(self.sid)), 2)
 
     def test_interactive_tty_streams_by_default_and_prints_answer_once(self):
         master, slave = pty.openpty()
