@@ -13,6 +13,9 @@ from local_qwen.usage import record_completion
 
 
 def backend(body):
+    if body["messages"][-1]["content"] == "API 用量验收":
+        return httpx.Response(200,json={"choices":[{"message":{"content":"完成"}}],
+                                        "usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}})
     if body["messages"][-1]["content"] != "用量验收问题":
         return None
     assert body["stream"] and body["stream_options"]=={"include_usage":True}
@@ -52,27 +55,36 @@ def verify(tab, accounts, token, url):
     tab.wait("!state.busy && el('prompt').value==='' && el('messages').lastChild.textContent.includes('输入 23 / 输出 4 token')")
     assert cli("usage","--days","1")["totals"]==saved
     tab.wait("el('usage-summary').textContent.includes('输入 23 / 输出 4 token')")
+    response=httpx.post(url+"/v1/chat/completions",headers={"Authorization":"Bearer "+peer},
+                        json={"model":"l2","messages":[{"role":"user","content":"API 用量验收"}]})
+    response.raise_for_status()
+    tab.js("el('usage-refresh').click()")
+    tab.wait("el('usage-summary').textContent.includes('输入 33 / 输出 6 token') && el('usage-models').textContent.includes('L2')")
     # A slow old range must not replace a newer range or another user's report.
     tab.js("""window.fetch=async (...args)=>{
       const response=await originalUsageFetch(...args);
       if(String(args[0]).includes('/api/usage?days=90')) await new Promise(resolve=>window.releaseUsage=resolve);
       return response;}""")
-    tab.js("el('usage-days').value='90';el('usage-days').dispatchEvent(new Event('change'))")
+    tab.js("el('usage-days').value='90';window.oldReturned=false;refreshUsage().then(()=>window.oldReturned=true);void 0")
     tab.wait("typeof window.releaseUsage==='function'")
     tab.js("el('usage-days').value='1';el('usage-days').dispatchEvent(new Event('change'))")
-    tab.wait("el('usage-summary').textContent.includes('输入 23 / 输出 4 token')")
-    tab.js("releaseUsage();window.fetch=originalUsageFetch")
-    tab.wait("!el('usage-models').textContent.includes('L5')")
+    tab.wait("el('usage-summary').textContent.includes('输入 33 / 输出 6 token')")
+    tab.js("releaseUsage()")
+    tab.wait("oldReturned && !el('usage-models').textContent.includes('L5')")
     tab.call("Emulation.setDeviceMetricsOverride",width=390,height=844,deviceScaleFactor=1,mobile=True)
     tab.js("el('usage-panel').scrollIntoView({block:'start'})")
     tab.wait("innerWidth===390 && document.documentElement.scrollWidth<=390")
     if dest:=os.environ.get("QWEN_USAGE_SCREENSHOT"):
         Path(dest).write_bytes(base64.b64decode(tab.call("Page.captureScreenshot",format="png")["data"]))
+    tab.js("el('usage-days').value='90';window.releaseUsage=null;window.oldReturned=false;refreshUsage().then(()=>window.oldReturned=true);void 0")
+    tab.wait("typeof window.releaseUsage==='function'")
     tab.js("el('logout').click()")
     assert tab.js("!el('usage-panel').open && el('usage-summary').textContent==='' && el('usage-models').children.length===0")
     tab.submit("access",{"token":empty})
     tab.js("el('usage-panel').open=true")
     tab.wait("el('usage-summary').textContent.includes('没有已记录的推理') && el('usage-models').children.length===0")
+    tab.js("releaseUsage();window.fetch=originalUsageFetch")
+    tab.wait("oldReturned && el('usage-summary').textContent.includes('没有已记录的推理') && el('usage-models').children.length===0")
     tab.js("el('logout').click()")
     tab.submit("access",{"token":token})
     print("390px 网页在丢失成功回执后原键重试，另一台设备观察到的完成次数与 token 总数只增加一次。")
