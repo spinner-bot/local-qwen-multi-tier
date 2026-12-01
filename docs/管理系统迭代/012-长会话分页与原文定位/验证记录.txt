@@ -1,0 +1,87 @@
+2026-12-02 长会话分页与原文定位，基线 19ebed5。
+
+scripts/test
+test_identity_boundaries (test_accounts.AccountsTest.test_identity_boundaries) ... ok
+test_token_lifecycle_preserves_workspace (test_accounts.AccountsTest.test_token_lifecycle_preserves_workspace) ... ok
+test_complete_model_directory_passes (test_artifacts.ModelArtifactTests.test_complete_model_directory_passes) ... ok
+test_missing_indexed_shard_fails (test_artifacts.ModelArtifactTests.test_missing_indexed_shard_fails) ... ok
+test_missing_marker_fails (test_artifacts.ModelArtifactTests.test_missing_marker_fails) ... ok
+test_missing_tokenizer_config_fails (test_artifacts.ModelArtifactTests.test_missing_tokenizer_config_fails) ... ok
+test_failed_backup_does_not_publish_or_create_missing_source (test_backup.BackupTests.test_failed_backup_does_not_publish_or_create_missing_source) ... ok
+test_online_snapshot_excludes_open_transaction_and_all_credentials (test_backup.BackupTests.test_online_snapshot_excludes_open_transaction_and_all_credentials) ... ok
+test_racing_publish_preserves_first_file_and_leaves_no_staging_data (test_backup.BackupTests.test_racing_publish_preserves_first_file_and_leaves_no_staging_data) ... ok
+test_restore_rejects_damaged_unlisted_or_orphan_databases_and_cleans_up (test_backup.BackupTests.test_restore_rejects_damaged_unlisted_or_orphan_databases_and_cleans_up) ... ok
+test_interactive_memory_commands_are_manual_and_persistent (test_cli.ChatCLITests.test_interactive_memory_commands_are_manual_and_persistent) ... ok
+test_one_shot_sends_explicit_memories_and_saves_turn (test_cli.ChatCLITests.test_one_shot_sends_explicit_memories_and_saves_turn) ... ok
+test_session_cannot_be_reused_with_another_tier (test_cli.ChatCLITests.test_session_cannot_be_reused_with_another_tier) ... ok
+test_chat_uses_openai_compatible_schema_and_disables_thinking (test_client.LocalAPIClientTests.test_chat_uses_openai_compatible_schema_and_disables_thinking) ... ok
+test_empty_api_key_omits_authorization_header (test_client.LocalAPIClientTests.test_empty_api_key_omits_authorization_header) ... ok
+test_health_check_targets_server_root (test_client.LocalAPIClientTests.test_health_check_targets_server_root) ... ok
+test_lookup_is_case_insensitive (test_config.TierConfigTests.test_lookup_is_case_insensitive) ... ok
+test_registry_has_all_tiers_and_expected_ports (test_config.TierConfigTests.test_registry_has_all_tiers_and_expected_ports) ... ok
+test_unknown_tier_has_actionable_error (test_config.TierConfigTests.test_unknown_tier_has_actionable_error) ... ok
+test_recognizes_tokenizer_errors_and_stops_without_complete_pairs (test_context_window.ContextWindowTests.test_recognizes_tokenizer_errors_and_stops_without_complete_pairs) ... ok
+test_retries_only_window_rejection_for_managed_turns (test_context_window.ContextWindowTests.test_retries_only_window_rejection_for_managed_turns) ... ok
+test_failed_load_releases_user_and_model (test_gateway.GatewayTests.test_failed_load_releases_user_and_model) ... ok
+test_json_and_stream_proxy_preserve_upstream_credentials (test_gateway.GatewayTests.test_json_and_stream_proxy_preserve_upstream_credentials) ... ok
+test_list_auth_and_validation_do_not_allocate (test_gateway.GatewayTests.test_list_auth_and_validation_do_not_allocate) ... ok
+test_duplicate_or_unknown_state_never_allocates (test_gpu_selector.GpuSelectorTests.test_duplicate_or_unknown_state_never_allocates) ... ok
+test_fails_when_pool_has_too_few_free_cards (test_gpu_selector.GpuSelectorTests.test_fails_when_pool_has_too_few_free_cards) ... ok
+test_reservation_survives_exec_and_releases_on_exit (test_gpu_selector.GpuSelectorTests.test_reservation_survives_exec_and_releases_on_exit) ... ok
+test_restricts_selection_to_requested_pool (test_gpu_selector.GpuSelectorTests.test_restricts_selection_to_requested_pool) ... ok
+test_selects_any_free_cards_and_skips_busy_devices (test_gpu_selector.GpuSelectorTests.test_selects_any_free_cards_and_skips_busy_devices) ... ok
+test_empty_edges_size_and_ambiguous_or_overflowing_cursors (test_history_navigation.HistoryNavigation.test_empty_edges_size_and_ambiguous_or_overflowing_cursors) ... ok
+test_history_page_uses_existing_session_and_id_index (test_history_navigation.HistoryNavigation.test_history_page_uses_existing_session_and_id_index) ... ok
+test_latest_and_two_directions_under_interleaved_ids_and_new_writes (test_history_navigation.HistoryNavigation.test_latest_and_two_directions_under_interleaved_ids_and_new_writes) ... ok
+test_search_anchor_hits_actual_body_and_checks_owner_and_session (test_history_navigation.HistoryNavigation.test_search_anchor_hits_actual_body_and_checks_owner_and_session) ... ok
+test_chunked_limit (test_lifecycle.LifecycleTests.test_chunked_limit) ... ok
+test_disconnect_cancels_active_work (test_lifecycle.LifecycleTests.test_disconnect_cancels_active_work) ... ok
+test_owner_pipe_closure_reaps_child (test_lifecycle.SupervisorTests.test_owner_pipe_closure_reaps_child) ... ok
+test_actual_http_quota_is_per_identity (test_model_access.ModelAccessTest.test_actual_http_quota_is_per_identity) ... ok
+test_change_applies_to_catalog_chat_and_session_but_preserves_history (test_model_access.ModelAccessTest.test_change_applies_to_catalog_chat_and_session_but_preserves_history) ... ok
+test_terminal_browser_and_restart_share_a_single_copy_of_each_turn (test_remote_client.RemoteClientTest.test_terminal_browser_and_restart_share_a_single_copy_of_each_turn) ... ok
+test_two_terminals_share_status_and_response_id_matches_live_record (test_request_progress.GatewayProgressTests.test_two_terminals_share_status_and_response_id_matches_live_record) ... ok
+test_failed_and_cancelled_cold_start_leave_no_live_entry (test_request_progress.QueueProgressTests.test_failed_and_cancelled_cold_start_leave_no_live_entry) ... ok
+test_positions_include_other_users_but_records_are_private (test_request_progress.QueueProgressTests.test_positions_include_other_users_but_records_are_private) ... ok
+test_cancellation_and_quota_then_idle_release (test_scheduler.SchedulingTests.test_cancellation_and_quota_then_idle_release) ... ok
+test_same_model_coalesces_and_switch_waits_for_drain (test_scheduler.SchedulingTests.test_same_model_coalesces_and_switch_waits_for_drain) ... ok
+test_api_paginates_only_current_owner_without_loading_a_model (test_session_search.SessionSearchTests.test_api_paginates_only_current_owner_without_loading_a_model) ... ok
+test_literal_substrings_in_history_and_metadata (test_session_search.SessionSearchTests.test_literal_substrings_in_history_and_metadata) ... ok
+test_old_database_searches_existing_rows_after_migration (test_session_search.SessionSearchTests.test_old_database_searches_existing_rows_after_migration) ... ok
+test_three_model_checks_must_pass (test_smoke.LiveSmokeSuiteTests.test_three_model_checks_must_pass) ... ok
+test_unexpected_answer_fails_suite (test_smoke.LiveSmokeSuiteTests.test_unexpected_answer_fails_suite) ... ok
+test_clear_removes_history_but_keeps_session (test_store.ConversationStoreTests.test_clear_removes_history_but_keeps_session) ... ok
+test_database_file_is_private (test_store.ConversationStoreTests.test_database_file_is_private) ... ok
+test_history_limit_returns_most_recent_messages_in_order (test_store.ConversationStoreTests.test_history_limit_returns_most_recent_messages_in_order) ... ok
+test_memories_are_explicit_upserts_and_can_be_deleted (test_store.ConversationStoreTests.test_memories_are_explicit_upserts_and_can_be_deleted) ... ok
+test_sessions_keep_tier_and_messages_isolated (test_store.ConversationStoreTests.test_sessions_keep_tier_and_messages_isolated) ... ok
+test_byte_splits_unicode_comments_usage_and_finish_reasons (test_turn_stream.StreamEvents.test_byte_splits_unicode_comments_usage_and_finish_reasons) ... ok
+test_commit_failure_sends_error_instead_of_acknowledgment (test_turn_stream.StreamEvents.test_commit_failure_sends_error_instead_of_acknowledgment) ... ok
+test_truncated_empty_invalid_or_failed_upstream_never_commits (test_turn_stream.StreamEvents.test_truncated_empty_invalid_or_failed_upstream_never_commits) ... ok
+test_recovery_idempotency_context_and_isolation (test_turn_stream.StreamSessions.test_recovery_idempotency_context_and_isolation) ... ok
+test_legacy_database_opens_without_losing_a_conversation (test_workspace_api.MigrationTests.test_legacy_database_opens_without_losing_a_conversation) ... ok
+test_access_boundaries_and_scope (test_workspace_api.WorkspaceTests.test_access_boundaries_and_scope) ... ok
+test_cross_terminal_restore_and_pagination (test_workspace_api.WorkspaceTests.test_cross_terminal_restore_and_pagination) ... ok
+test_parallel_turn_and_failure_leave_history_consistent (test_workspace_api.WorkspaceTests.test_parallel_turn_and_failure_leave_history_consistent) ... ok
+
+----------------------------------------------------------------------
+Ran 62 tests in 5.328s
+
+OK
+
+LD_LIBRARY_PATH=/tmp/qwen-browser-libs/usr/lib/x86_64-linux-gnu FONTCONFIG_FILE=/tmp/qwen-browser-libs/fonts.conf QWEN_HISTORY_SCREENSHOT=/tmp/qwen-r012-history.png PYTHONPATH=src /data/Users/zrh/.envs/envs/vllm/bin/python docs/管理系统迭代/012-长会话分页与原文定位/历史导航验收.py
+Chromium 显示排队第 1 位和加载阶段，终端读到同一会话，另一账号看不到该会话，排队取消后立即重试成功
+Chromium 收到首段时历史为空，生成中互斥和额度生效，取消释放额度并保留草稿，同键重试只保存一轮
+相同的 2000 条消息，全量读取请求 10 次，JSON 正文 452511 字节
+Chromium 打开同一会话 1 次历史请求，JSON 正文 9271 字节，首屏 40 条
+向前展开保持原消息位置和草稿，搜索跳转到第 351 轮并高亮字面原文，向后展开、回到最新和从旧页发言通过
+Chromium 正文检索、无结果提示、点击结果续聊、清除过滤和换号隔离通过
+Chromium 登录、建会话、写项目记忆、发送、刷新续聊、跨用户隔离、390px 布局全部通过（测试后端）
+
+在同一临时 SQLite 库造 1000 轮带有中英文和标点的问答。旧读取方式用仍然可用的正向游标接口取完全部 2000 条，新入口用 Chromium Resource Timing 读取会话历史请求数和解码后的响应正文字节。两组都不计 HTTP 头和账号、记忆接口流量。该样本首次打开的历史正文传输量减少约 98.0%。截图见同目录《历史原文定位.png》。
+
+复核时发现浏览器原生滚动定位会连同桌面页眉一起滚动，已将滚动约束在消息区。最终验收确认原文位于消息视窗内、桌面页位置保持不变，向后展开可看到第一条新增消息。
+
+node --check src/local_qwen/web/workbench.js
+git diff --check main..HEAD
+两项退出码均为 0。
