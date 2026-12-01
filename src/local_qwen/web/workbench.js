@@ -172,9 +172,10 @@ form("compose",async () => {
     if (!state.retry || state.retry.id!==id || state.retry.content!==content) {
       state.retry={id,content,key:crypto.randomUUID()};
     }
-    await api("/api/sessions/"+id+"/turns","POST",{content},state.abort.signal,
+    const answer = await api("/api/sessions/"+id+"/turns","POST",{content},state.abort.signal,
               {"Idempotency-Key":state.retry.key});
     state.retry=null;
+    if (answer.omitted_history_turns) notice("本次回答少带入了 "+answer.omitted_history_turns+" 轮较早对话，历史记录已保留。");
     await list(); await openSession(id);
   } finally {
     state.abort=null; el("cancel").hidden=true; el("pending").textContent="";
