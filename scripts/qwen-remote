@@ -61,7 +61,10 @@ class Client:
                     error = {}
                 if not isinstance(error, dict):
                     error = {}
-                raise GatewayError(exc.code, error.get("code"), error.get("detail") or exc.reason,
+                detail = error.get("detail") or exc.reason
+                if error.get("code") == "title_changed" and isinstance(error.get("current_title"), str):
+                    detail += "。当前标题为 " + json.dumps(error["current_title"], ensure_ascii=False)
+                raise GatewayError(exc.code, error.get("code"), detail,
                                    exc.headers.get("X-Request-ID")) from None
 
     def call(self, path, method="GET", body=None, request_key=None, *, memory_revision=None):
@@ -359,6 +362,10 @@ def main():
     sessions.add_argument("--search", default="", help="通过标题、项目或正文查找会话")
     history = sub.add_parser("history")
     history.add_argument("session")
+    rename = sub.add_parser("rename", help="修改自己的会话标题")
+    rename.add_argument("session", help="会话 ID")
+    rename.add_argument("title", help="新标题，最多 100 个字符")
+    rename.add_argument("--if-title", help="要求服务器仍保存这个原名，空会话可传空字符串")
     fork = sub.add_parser("fork", help="把已保存的会话复制到指定模型，创建独立分支")
     fork.add_argument("session", help="源会话 ID")
     fork.add_argument("--model", required=True, help="目标模型层级")
@@ -456,6 +463,19 @@ def main():
                     print("  ".join([row["id"], row["tier"], row["project"], row["title"]]))
                     if row.get("match_excerpt"):
                         print("    " + " ".join(row["match_excerpt"].split()))
+        elif args.cmd == "rename":
+            expected = args.if_title
+            if expected is None:
+                head = api.call("/api/status?" + urlencode({"session_id":args.session}))["session"]
+                if head is None:
+                    raise ValueError("会话不存在")
+                expected = head["title"]
+            path = "/api/sessions/" + quote(args.session, safe="")
+            result = api.call(path, "PATCH", {"title":args.title, "expected_title":expected})
+            if args.json:
+                emit(result, True)
+            else:
+                print(result["title"])
         elif args.cmd == "fork":
             key = args.request_key or uuid.uuid4().hex
             print("分支请求键（重试时使用 --request-key） " + key, file=sys.stderr)

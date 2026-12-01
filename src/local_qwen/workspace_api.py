@@ -8,10 +8,10 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
-from starlette.responses import StreamingResponse
+from starlette.responses import JSONResponse, StreamingResponse
 
 from .protocol import Completion
-from .store import ForkConflict, ForkDeleted, MemoryChanged, MemoryFull, memory_revision
+from .store import ForkConflict, ForkDeleted, MemoryChanged, MemoryFull, TitleChanged, memory_revision
 from .transcript import write_transcript
 from .turn_stream import NDJSON, OwnedStream, replay_turn, stream_turn
 
@@ -29,6 +29,13 @@ RequestKey = Annotated[str, Header(alias="Idempotency-Key", max_length=96, patte
 class ForkSession(BaseModel):
     model_config = ConfigDict(extra="forbid")
     model: str
+
+
+class RenameSession(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100,
+                                           pattern=r"^[^\p{Cc}\p{Zl}\p{Zp}]+$")]
+    expected_title: str
 
 
 class NewSession(BaseModel):
@@ -128,6 +135,19 @@ def workspace_router(accounts, identity, open_completion, tiers):
         response.status_code = 201 if created else 200
         response.headers["Cache-Control"] = "private, no-store"
         return branch
+
+    @router.patch("/sessions/{sid}", responses={412: {"description":"其他终端已更新标题"}})
+    def rename(sid: str, body: RenameSession, response: Response, store=Depends(space)):
+        headers = {"Cache-Control": "private, no-store"}
+        try:
+            result = store.rename_session(sid, body.title, body.expected_title)
+        except TitleChanged as exc:
+            return JSONResponse({"code":"title_changed", "detail":str(exc), "current_title":exc.current},
+                                status_code=412, headers=headers)
+        if result is None:
+            raise HTTPException(404, "会话不存在", headers=headers)
+        response.headers.update(headers)
+        return result
 
     @router.get("/sessions/{sid}")
     def detail(sid: str, after: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200),
