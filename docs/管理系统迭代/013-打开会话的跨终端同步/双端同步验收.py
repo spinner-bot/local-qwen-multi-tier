@@ -105,6 +105,9 @@ def verify(tab, accounts, token, url):
     assert rendered()[-2:] == ["阅读旧消息时新增","终端回答已保存。"]
     print("积压 90 条时只展示最新 40 条，阅读旧记录时保留滚动位置与草稿，回到最新可见远端新增")
 
+    store.clear_history(active)
+    evaluate(tab, "refreshStatus()")
+    assert rendered() == [] and tab.js("state.lastMessage===0 && el('prompt').value==='切换后的草稿'")
     with httpx.Client(base_url=url, headers={"Authorization":"Bearer "+token}, trust_env=False) as client:
         client.delete("/api/sessions/"+active).raise_for_status()
     evaluate(tab, "refreshStatus()")
