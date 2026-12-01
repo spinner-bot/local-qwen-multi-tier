@@ -17,7 +17,8 @@ function notice(message) {
   el("notice").hidden = !message;
   noticeTimer = setTimeout(() => el("notice").hidden = true, 8000);
 }
-function logout() {
+class LoginChanged extends Error {}
+function logout(reason="") {
   state.epoch++;
   clearTimeout(state.timer);
   state.timer = null;
@@ -25,6 +26,9 @@ function logout() {
   Object.assign(state, {token:"", session:null, sessions:[], query:"", before:null, after:null, lastMessage:0, retry:null});
   el("workspace").hidden = el("logout").hidden = true;
   el("login").hidden = false;
+  el("login-reason").textContent = reason;
+  el("login-reason").hidden = !reason;
+  notice("");
   el("runtime").textContent = "";
   resetExport();
   resetRename();
@@ -55,9 +59,15 @@ async function request(path, method, data, signal, headers={}) {
   const response = await fetch(path, {method, signal, cache:"no-store",
     headers:{Authorization:"Bearer "+token, "Content-Type":"application/json", ...headers},
     body:data === undefined ? undefined : JSON.stringify(data)});
+  if (token !== state.token) throw new LoginChanged();
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
-    if (response.status === 401 && token === state.token) logout();
+    if (token !== state.token) throw new LoginChanged();
+    if (response.status === 401) {
+      const wasConnected = !el("workspace").hidden;
+      logout(wasConnected ? "当前访问令牌已失效。请使用有效令牌重新连接。" : "");
+      if (wasConnected) throw new LoginChanged();
+    }
     const failure = new Error(typeof error.detail === "string" ? error.detail : "请求失败 ("+response.status+")");
     failure.status = response.status;
     if (error.code === "title_changed") failure.currentTitle = error.current_title;
@@ -66,8 +76,11 @@ async function request(path, method, data, signal, headers={}) {
   return response;
 }
 async function api(path, method="GET", data, headers={}) {
+  const token = state.token;
   const response = await request(path, method, data, undefined, headers);
-  if (response.status !== 204) return response.json();
+  const result = response.status === 204 ? undefined : await response.json();
+  if (token !== state.token) throw new LoginChanged();
+  return result;
 }
 async function action(job) {
   if (state.busy) return;
@@ -76,11 +89,14 @@ async function action(job) {
   const controls = document.querySelectorAll("button:not(#cancel):not([data-withdraw]), select, input, textarea");
   controls.forEach(item => item.disabled = true);
   try { await job(); }
-  catch (e) { notice(e.name === "AbortError" ? "已停止等待。重新打开会话可同步最新记录。" : e.message); }
+  catch (e) {
+    if (!(e instanceof LoginChanged)) notice(e.name === "AbortError" ? "已停止等待。重新打开会话可同步最新记录。" : e.message);
+  }
   finally {
     state.busy = false;
     controls.forEach(item => item.disabled = false);
     updateCreateButton();
+    if (!state.token && !el("login").hidden) el("token").focus();
   }
 }
 function button(text, job) {
@@ -168,7 +184,7 @@ async function refreshStatus() {
   appliedStatus = sequence;
   renderRequests(s.requests || []);
   const load = s.loading ? "加载 "+s.loading : (s.model || "模型待机");
-  el("runtime").textContent = s.user+" · "+load+(s.waiting ? " · 等待 "+s.waiting : "");
+  el("runtime").textContent = [s.user, s.device, load].filter(Boolean).join(" · ")+(s.waiting ? " · 等待 "+s.waiting : "");
   if (id && ownsView(id, epoch) && "session" in s) await followSession(id, epoch, s.session);
   if (!controller || controller !== state.abort || !state.awaitingText || !state.session) return;
   const request = (s.requests || []).find(row => row.session_id === state.session.id);
@@ -482,11 +498,12 @@ form("access",async () => {
   await list();
   await listMemories();
   el("token").value="";
+  el("login-reason").textContent=""; el("login-reason").hidden=true;
   el("login").hidden=true;
   el("workspace").hidden=el("logout").hidden=false;
   pollStatus(5000);
 });
-el("logout").onclick=logout;
+el("logout").onclick=() => logout();
 form("create",async () => {
   const s=await api("/api/sessions","POST",{model:el("model").value,project:el("project").value.trim()});
   await list(false, ""); await openSession(s.id);

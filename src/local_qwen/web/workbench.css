@@ -1,6 +1,6 @@
 :root{color-scheme:light;--ink:#192d30;--muted:#516866;--line:#cbd8d4;--paper:#f5f8f5;--action:#145e59;font:16px/1.5 "DM Sans","Noto Sans CJK SC",system-ui,sans-serif;color:var(--ink);background:var(--paper)}
 *{box-sizing:border-box}[hidden]{display:none!important}body{margin:0}header,.title,.actions{display:flex;align-items:center;justify-content:space-between;gap:.8rem}
-header{height:4rem;padding:0 clamp(1rem,3vw,3rem);border-bottom:1px solid var(--line);background:white}header strong{font-family:"Instrument Sans",system-ui,sans-serif;font-size:1.45rem}header span,small{color:var(--muted)}
+header{height:4rem;padding:0 clamp(1rem,3vw,3rem);border-bottom:1px solid var(--line);background:white}header strong{font-family:"Instrument Sans",system-ui,sans-serif;font-size:1.45rem}header span,small{color:var(--muted)}header>div{min-width:0;max-width:100%;overflow-wrap:anywhere}
 button,input,textarea,select{font:inherit;color:inherit;border:1px solid var(--line);border-radius:.45rem;padding:.5rem .75rem;background:white}button{cursor:pointer}button:hover,button[aria-current=true]{background:#daede5}button:disabled{opacity:.6;cursor:wait}
 :focus-visible{outline:3px solid #238473;outline-offset:2px}.primary{background:var(--action);color:white;border-color:var(--action)}.primary:hover{background:#104a43}
 label{display:grid;gap:.35rem;font-size:.88rem;color:var(--muted)}form{display:grid;gap:.75rem}input,textarea,select{width:100%}textarea{resize:vertical}h1,h2,p{margin:0}h1{font-size:1.45rem}h2{font-size:1.1rem;margin-bottom:1rem}

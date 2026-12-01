@@ -14,6 +14,14 @@ def main():
     for name, help_text in [("issue", "创建用户并签发令牌"), ("rotate", "换发令牌"),
                             ("revoke", "撤销访问权限")]:
         commands.add_parser(name, help=help_text).add_argument("user")
+    device = commands.add_parser("device", help="管理同一账号的命名设备令牌")
+    actions = device.add_subparsers(dest="device_action", required=True)
+    for name, help_text in [("list", "查看设备名和状态"), ("issue", "签发新设备"),
+                            ("rotate", "换发已有设备"), ("revoke", "停用一台设备")]:
+        action = actions.add_parser(name, help=help_text)
+        action.add_argument("user")
+        if name != "list":
+            action.add_argument("label", help="本账号内唯一的设备名称")
     commands.add_parser("users", help="列出用户、授权模型与并发额度")
     access = commands.add_parser("access", help="设置用户可用模型与并发额度")
     access.add_argument("user")
@@ -53,6 +61,15 @@ def main():
                 print(user["name"], "启用" if user["enabled"] else "已撤销",
                       "all" if models is None else ",".join(models) or "none",
                       user["concurrency"], sep="\t")
+        elif args.command == "device":
+            if args.device_action == "list":
+                for item in accounts.list_devices(args.user):
+                    print(item["label"], "启用" if item["enabled"] else "已撤销", sep="\t")
+            elif args.device_action == "revoke":
+                if not accounts.revoke_device(args.user, args.label):
+                    parser.exit(1, "设备没有有效令牌\n")
+            else:
+                print(accounts.issue_device(args.user, args.label, rotate=args.device_action == "rotate"))
         elif args.command == "access":
             accounts.configure(args.user, models=args.models, limit=args.limit)
         elif args.command == "revoke":

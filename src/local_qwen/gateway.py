@@ -94,7 +94,8 @@ def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_
     @app.get("/api/status")
     async def status(response: Response, user=Depends(identity), selected=Depends(selected_session)):
         response.headers["Cache-Control"] = "private, no-store"
-        return {"user": user.name, "user_limit": user.concurrency, **scheduler.status(user.id), **selected}
+        return {"user": user.name, "device": user.device, "user_limit": user.concurrency,
+                **scheduler.status(user.id), **selected}
 
     @app.delete("/api/queue/{request_id}")
     async def withdraw_request(request_id: str, user=Depends(identity)):
