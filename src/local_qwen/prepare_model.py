@@ -17,7 +17,7 @@ def inspect_snapshot(directory):
         print(error, flush=True)
     for item in report["files"]:
         if item["status"] != "verified":
-            print(item["name"], item["status"], item.get("detail", ""), flush=True)
+            print(" ".join(filter(None, (item["name"], item["status"], item.get("detail")))), flush=True)
     print(f"摘要核验读取 {report['bytes_read']} 字节，索引分片 {report['indexed_shards']} 个", flush=True)
     return report
 
@@ -32,11 +32,19 @@ def prepare(args, directory_fd):
 
     # An interrupted preparation can leave a complete snapshot without its marker.
     metadata = directory / ".cache" / "huggingface" / "download" / (INDEX + ".metadata")
-    if metadata.is_file() and inspect_snapshot(directory)["verified"]:
-        if not marker.is_file():
-            marker.touch(exist_ok=False)
-        print(f"{args.tier} 已离线核对摘要，本地就绪", flush=True)
-        return True
+    snapshot_options = ["--exclude", ".download_complete"]
+    if metadata.is_file():
+        local = inspect_snapshot(directory)
+        if local["verified"]:
+            if not marker.is_file():
+                marker.touch(exist_ok=False)
+            print(f"{args.tier} 已离线核对摘要，本地就绪", flush=True)
+            return True
+        if any(item["status"] == "changed" for item in local["files"]):
+            print(f"{args.tier} 核验期间文件被修改，请稍后重试", flush=True)
+            return False
+        if local["revision"]:
+            snapshot_options.extend(["--revision", local["revision"]])
 
     marker.unlink(missing_ok=True)
     free_gib = shutil.disk_usage(directory).free // 2**30
@@ -50,7 +58,7 @@ def prepare(args, directory_fd):
         return subprocess.run([*command, *options, "--", args.repo, *files],
                               pass_fds=(directory_fd,)).returncode == 0
 
-    if not download(["--exclude", ".download_complete"]):
+    if not download(snapshot_options):
         print(f"{args.tier} 下载失败，已有分片保留，可重跑续传", flush=True)
         return False
     report = inspect_snapshot(directory)
