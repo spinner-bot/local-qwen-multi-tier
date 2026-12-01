@@ -1,0 +1,92 @@
+"""Run via managed Python with PYTHONPATH=src. CPU inference adapter for a busy GPU host."""
+import json
+import os
+import socket
+import sys
+import tempfile
+import time
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+from local_qwen.accounts import Accounts
+from local_qwen.gateway import create_app
+
+
+CPU_ADAPTER = r'''#!/usr/bin/env python3
+import json, os, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import torch
+from transformers import AutoModelForImageTextToText, AutoTokenizer
+torch.set_num_threads(4)
+path = sys.argv[2]
+tier = sys.argv[sys.argv.index("--served-model-name") + 1]
+port = int(sys.argv[sys.argv.index("--port") + 1])
+tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True)
+model = AutoModelForImageTextToText.from_pretrained(path, dtype="auto", local_files_only=True).eval()
+class Handler(BaseHTTPRequestHandler):
+    def reply(self, body):
+        assert self.headers["Authorization"] == "Bearer " + os.environ["VLLM_API_KEY"]
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps(body).encode())
+    def do_GET(self):
+        self.reply({"data":[{"id":tier}]})
+    def do_POST(self):
+        data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        prompt = tokenizer.apply_chat_template(data["messages"], tokenize=False,
+            add_generation_prompt=True, enable_thinking=False)
+        inputs = tokenizer(prompt, return_tensors="pt")
+        with torch.inference_mode():
+            ids = model.generate(**inputs, max_new_tokens=12, do_sample=False)
+        answer = tokenizer.decode(ids[0,inputs["input_ids"].shape[1]:], skip_special_tokens=True)
+        self.reply({"choices":[{"message":{"role":"assistant","content":answer}}]})
+HTTPServer(("127.0.0.1",port),Handler).serve_forever()
+'''
+
+
+def main():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "python").symlink_to(sys.executable)
+        adapter = root / "vllm"
+        adapter.write_text(CPU_ADAPTER.replace("/usr/bin/env python3", sys.executable))
+        adapter.chmod(0o700)
+        # Simulate an available device for selector logic. The adapter uses CPU only.
+        smi = root / "nvidia-smi"
+        smi.write_text("#!/bin/sh\ncase \"$*\" in *--query-gpu=memory.used*) echo 0;; esac\n")
+        smi.chmod(0o700)
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        with patch.dict(os.environ, {"VLLM_BIN":str(adapter), "PATH":str(root)+":"+os.environ["PATH"],
+                                     "LLM_GPU_POOL":"0", "CUDA_VISIBLE_DEVICES":""}):
+            accounts = Accounts(root / "state")
+            auth = {"Authorization":"Bearer " + accounts.issue("验收")}
+            try:
+                with TestClient(create_app(accounts, backend_port=port, idle=0)) as client:
+                    response = client.post("/v1/chat/completions", headers=auth,
+                        json={"model":"l1","messages":[{"role":"user","content":"只输出 1+1 的阿拉伯数字结果。"}]})
+                    response.raise_for_status()
+                    answer = response.json()["choices"][0]["message"]["content"].strip()
+                    assert "2" in answer, answer
+                    print("L1 CPU 实际回答", repr(answer))
+                    for _ in range(100):
+                        if client.get("/api/status", headers=auth).json()["model"] is None:
+                            break
+                        time.sleep(.2)
+                    else:
+                        raise AssertionError("空闲模型未回收")
+                with socket.socket() as sock:
+                    assert sock.connect_ex(("127.0.0.1",port)) != 0, "后台端口未释放"
+                print("真实权重、离线启动器、私有后端鉴权、API 返回和空闲后端退出通过")
+            except BaseException:
+                log = accounts.root / "l1.log"
+                if log.exists():
+                    print(log.read_text()[-2000:], file=sys.stderr)
+                raise
+
+
+if __name__ == "__main__":
+    main()

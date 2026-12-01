@@ -1,0 +1,41 @@
+test_identity_boundaries (test_accounts.AccountsTest.test_identity_boundaries) ... ok
+test_token_lifecycle_preserves_workspace (test_accounts.AccountsTest.test_token_lifecycle_preserves_workspace) ... ok
+test_complete_model_directory_passes (test_artifacts.ModelArtifactTests.test_complete_model_directory_passes) ... ok
+test_missing_indexed_shard_fails (test_artifacts.ModelArtifactTests.test_missing_indexed_shard_fails) ... ok
+test_missing_marker_fails (test_artifacts.ModelArtifactTests.test_missing_marker_fails) ... ok
+test_missing_tokenizer_config_fails (test_artifacts.ModelArtifactTests.test_missing_tokenizer_config_fails) ... ok
+test_interactive_memory_commands_are_manual_and_persistent (test_cli.ChatCLITests.test_interactive_memory_commands_are_manual_and_persistent) ... ok
+test_one_shot_sends_explicit_memories_and_saves_turn (test_cli.ChatCLITests.test_one_shot_sends_explicit_memories_and_saves_turn) ... ok
+test_session_cannot_be_reused_with_another_tier (test_cli.ChatCLITests.test_session_cannot_be_reused_with_another_tier) ... ok
+test_chat_uses_openai_compatible_schema_and_disables_thinking (test_client.LocalAPIClientTests.test_chat_uses_openai_compatible_schema_and_disables_thinking) ... ok
+test_empty_api_key_omits_authorization_header (test_client.LocalAPIClientTests.test_empty_api_key_omits_authorization_header) ... ok
+test_health_check_targets_server_root (test_client.LocalAPIClientTests.test_health_check_targets_server_root) ... ok
+test_lookup_is_case_insensitive (test_config.TierConfigTests.test_lookup_is_case_insensitive) ... ok
+test_registry_has_all_tiers_and_expected_ports (test_config.TierConfigTests.test_registry_has_all_tiers_and_expected_ports) ... ok
+test_unknown_tier_has_actionable_error (test_config.TierConfigTests.test_unknown_tier_has_actionable_error) ... ok
+test_failed_load_releases_user_and_model (test_gateway.GatewayTests.test_failed_load_releases_user_and_model) ... ok
+test_json_and_stream_proxy_preserve_upstream_credentials (test_gateway.GatewayTests.test_json_and_stream_proxy_preserve_upstream_credentials) ... ok
+test_list_auth_and_validation_do_not_allocate (test_gateway.GatewayTests.test_list_auth_and_validation_do_not_allocate) ... ok
+test_fails_when_pool_has_too_few_free_cards (test_gpu_selector.GpuSelectorTests.test_fails_when_pool_has_too_few_free_cards) ... ok
+test_restricts_selection_to_requested_pool (test_gpu_selector.GpuSelectorTests.test_restricts_selection_to_requested_pool) ... ok
+test_selects_any_free_cards_and_skips_busy_devices (test_gpu_selector.GpuSelectorTests.test_selects_any_free_cards_and_skips_busy_devices) ... ok
+test_chunked_limit (test_lifecycle.LifecycleTests.test_chunked_limit) ... ok
+test_disconnect_cancels_active_work (test_lifecycle.LifecycleTests.test_disconnect_cancels_active_work) ... ok
+test_owner_pipe_closure_reaps_child (test_lifecycle.SupervisorTests.test_owner_pipe_closure_reaps_child) ... ok
+test_cancellation_and_quota_then_idle_release (test_scheduler.SchedulingTests.test_cancellation_and_quota_then_idle_release) ... ok
+test_same_model_coalesces_and_switch_waits_for_drain (test_scheduler.SchedulingTests.test_same_model_coalesces_and_switch_waits_for_drain) ... ok
+test_three_model_checks_must_pass (test_smoke.LiveSmokeSuiteTests.test_three_model_checks_must_pass) ... ok
+test_unexpected_answer_fails_suite (test_smoke.LiveSmokeSuiteTests.test_unexpected_answer_fails_suite) ... ok
+test_clear_removes_history_but_keeps_session (test_store.ConversationStoreTests.test_clear_removes_history_but_keeps_session) ... ok
+test_database_file_is_private (test_store.ConversationStoreTests.test_database_file_is_private) ... ok
+test_history_limit_returns_most_recent_messages_in_order (test_store.ConversationStoreTests.test_history_limit_returns_most_recent_messages_in_order) ... ok
+test_memories_are_explicit_upserts_and_can_be_deleted (test_store.ConversationStoreTests.test_memories_are_explicit_upserts_and_can_be_deleted) ... ok
+test_sessions_keep_tier_and_messages_isolated (test_store.ConversationStoreTests.test_sessions_keep_tier_and_messages_isolated) ... ok
+
+----------------------------------------------------------------------
+Ran 33 tests in 1.313s
+
+OK
+L1 CPU 实际回答 '2'
+真实权重、离线启动器、私有后端鉴权、API 返回和空闲后端退出通过
+真实 GPU 选择器在 8 卡忙时报告 l1 需要同组 1 张空闲 GPU，后端进程 None。

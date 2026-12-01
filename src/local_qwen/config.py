@@ -18,6 +18,7 @@ class Tier:
     port: int
     local_path: Path
     format: str
+    tp: int = 1
 
 
 def load_tiers(path: Path = MODEL_REGISTRY) -> dict[str, Tier]:
@@ -37,6 +38,7 @@ def load_tiers(path: Path = MODEL_REGISTRY) -> dict[str, Tier]:
                 model=name,
                 port=port,
                 local_path=Path(row["local_path"]),
+                tp=int(row.get("tp") or 1),
                 format=row["format"].strip(),
             )
     if not tiers:
