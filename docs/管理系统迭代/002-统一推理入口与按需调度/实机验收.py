@@ -86,7 +86,7 @@ def main():
                     recalled = turn.json()["content"].strip()
                     assert "琥珀" in recalled, recalled
                     print("L1 从项目记忆回答",repr(recalled))
-                    assert client.get(route,headers=auth).json()["messages"][-1]["content"] == recalled
+                    assert client.get(route,headers=auth).json()["messages"][-1]["content"] == turn.json()["content"]
                     for _ in range(100):
                         if client.get("/api/status", headers=auth).json()["model"] is None:
                             break
