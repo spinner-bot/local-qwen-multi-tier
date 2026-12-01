@@ -1,6 +1,7 @@
 """Streaming resources and the committed-turn protocol used by the workbench."""
 import json
 import logging
+import re
 import sqlite3
 
 import httpx
@@ -27,9 +28,28 @@ def frame(kind, **fields):
     return (json.dumps({"type": kind, **fields}, ensure_ascii=False) + "\n").encode()
 
 
+async def sse_lines(upstream):
+    # Event streams use CR, LF or CRLF. Other Unicode line separators are answer text.
+    pending = ""
+    after_cr = False
+    async for chunk in upstream.aiter_text():
+        if not chunk:
+            continue
+        if after_cr and chunk.startswith("\n"):
+            chunk = chunk[1:]
+        after_cr = chunk.endswith("\r")
+        lines = re.split(r"\r\n|\r|\n", chunk)
+        pending += lines[0]
+        for line in lines[1:]:
+            yield pending
+            pending = line
+    if pending:
+        yield pending
+
+
 async def sse_data(upstream):
     fields = []
-    async for line in upstream.aiter_lines():
+    async for line in sse_lines(upstream):
         if not line:
             if fields:
                 yield "\n".join(fields)
