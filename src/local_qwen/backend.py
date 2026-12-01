@@ -16,9 +16,11 @@ class Unavailable(RuntimeError):
 
 def gpu_groups():
     """Return the permitted devices in each physical four-card group."""
-    allowed = set(os.environ.get("LLM_GPU_POOL", "0,1,2,3,4,5,6,7").split(","))
-    return [tuple(str(i) for i in group if str(i) in allowed)
-            for group in (range(4), range(4, 8))]
+    pool = os.environ.get("LLM_GPU_POOL")
+    allowed = set(pool.split(",")) if pool is not None else None
+    groups = (REPO_ROOT / "config/gpu-groups").read_text().splitlines()
+    return [tuple(card for card in line.split() if allowed is None or card in allowed)
+            for line in groups if line.strip()]
 
 
 class Backend:
@@ -33,25 +35,10 @@ class Backend:
     def alive(self):
         return self.process is not None and self.process.returncode is None
 
-    async def pool(self, tier: Tier):
-        for group in gpu_groups():
-            pool = ",".join(group)
-            if not pool:
-                continue
-            proc = await asyncio.create_subprocess_exec(
-                REPO_ROOT / "scripts/llm-select-gpus", str(tier.tp),
-                env={**os.environ, "LLM_GPU_POOL": pool},
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-            stdout, _ = await proc.communicate()
-            if proc.returncode == 0:
-                return stdout.decode().strip()
-        raise Unavailable(f"{tier.name} 需要同组 {tier.tp} 张空闲 GPU，稍后重试")
-
     async def start(self, tier: Tier):
-        pool = await self.pool(tier)
         key = secrets.token_urlsafe(32)
         self.headers = {"Authorization": f"Bearer {key}"}
-        env = {**os.environ, "LLM_GPU_POOL": pool, "VLLM_API_KEY": key,
+        env = {**os.environ, "VLLM_API_KEY": key,
                "QWEN_BACKEND_PORT": str(self.port)}
         with (self.root / f"{tier.name}.log").open("ab") as log:
             self.process = await asyncio.create_subprocess_exec(
@@ -69,6 +56,8 @@ class Backend:
                 except (httpx.TransportError, KeyError, ValueError, TypeError):
                     pass
                 await asyncio.sleep(1)
+        if self.process.returncode == 75:
+            raise Unavailable(f"{tier.name} 需要同组 {tier.tp} 张空闲 GPU，稍后重试")
         raise Unavailable(f"{tier.name} 启动失败，请检查管理目录下的 {tier.name}.log")
 
     async def stop(self):

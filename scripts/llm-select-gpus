@@ -3,12 +3,12 @@ set -euo pipefail
 
 count="${1:-}"
 allow_busy="${2:-0}"
-[[ "$count" == "--inspect" || "$count" =~ ^[1-9][0-9]*$ ]] || { printf '用法: llm-select-gpus <卡数> [--allow-busy] | --inspect\n' >&2; exit 2; }
+[[ "$count" == "--inspect" || "$count" =~ ^[1-4]$ ]] || { printf '用法: llm-select-gpus <同组卡数 1-4> [--allow-busy] | --inspect\n' >&2; exit 2; }
 [[ "$allow_busy" == "0" || "$allow_busy" == "--allow-busy" ]] || { printf '未知参数: %s\n' "$allow_busy" >&2; exit 2; }
 
 if [[ "$count" == "--inspect" && $# -ne 1 ]]; then exit 2; fi
 
-if [[ -n "${LLM_GPU_POOL:-}" ]]; then
+if [[ -v LLM_GPU_POOL ]]; then
   IFS=',' read -r -a candidates <<< "$LLM_GPU_POOL"
 else
   mapfile -t candidates < <(nvidia-smi --query-gpu=index --format=csv,noheader 2>/dev/null | tr -d ' ')
@@ -16,13 +16,27 @@ fi
 ((${#candidates[@]} > 0)) || { printf '未发现可用 NVIDIA GPU\n' >&2; exit 1; }
 
 lock_dir="${QWEN_GPU_LEASE_DIR:-/data/Users/zrh/run/llm/gpu-leases}"
-declare -A seen=()
-selected=()
+groups_file="$(dirname "${BASH_SOURCE[0]}")/../config/gpu-groups"
+[[ -s "$groups_file" && -r "$groups_file" ]] || { printf '无法读取物理卡组配置\n' >&2; exit 2; }
+declare -A device_group=() seen=() group_cards=() group_counts=()
+while read -r -a members; do
+  (( ${#members[@]} )) || continue
+  for card in "${members[@]}"; do
+    if [[ ! "$card" =~ ^(0|[1-9][0-9]*)$ || -v device_group[$card] ]]; then
+      printf '物理卡组成员无效或重复: %s\n' "$card" >&2
+      exit 2
+    fi
+    device_group[$card]=${members[0]}
+  done
+done < "$groups_file"
+largest=0
 busy=()
 for gpu in "${candidates[@]}"; do
   [[ "$gpu" =~ ^(0|[1-9][0-9]*)$ ]] || { printf 'GPU 编号无效: %s\n' "$gpu" >&2; exit 2; }
   [[ -z "${seen[$gpu]:-}" ]] || continue
   seen[$gpu]=1
+  [[ -v device_group[$gpu] ]] || continue
+  group=${device_group[$gpu]}
   state=busy
   if [[ -e "$lock_dir/$gpu.lock" ]] && ! flock -ns "$lock_dir/$gpu.lock" true; then
     busy+=("GPU${gpu}:已预留")
@@ -40,16 +54,18 @@ for gpu in "${candidates[@]}"; do
   if [[ "$count" == "--inspect" ]]; then
     printf '%s %s\n' "$gpu" "$state"
   elif [[ "$state" == idle ]]; then
-    selected+=("$gpu")
-    ((${#selected[@]} >= count)) && break
+    group_cards[$group]=${group_cards[$group]:+${group_cards[$group]},}$gpu
+    group_counts[$group]=$(( ${group_counts[$group]:-0} + 1 ))
+    if (( group_counts[$group] == count )); then
+      printf '%s\n' "${group_cards[$group]}"
+      exit 0
+    fi
+    if (( group_counts[$group] > largest )); then largest=${group_counts[$group]}; fi
   fi
 done
 
 if [[ "$count" == "--inspect" ]]; then exit 0; fi
-if ((${#selected[@]} < count)); then
-  printf '需要 %s 张空闲 GPU，仅找到 %s 张。' "$count" "${#selected[@]}" >&2
-  ((${#busy[@]} == 0)) || printf ' 忙碌卡: %s' "${busy[*]}" >&2
-  printf '\n' >&2
-  exit 1
-fi
-IFS=,; printf '%s\n' "${selected[*]}"
+printf '需要同组 %s 张空闲 GPU，同组最多仅找到 %s 张。' "$count" "$largest" >&2
+((${#busy[@]} == 0)) || printf ' 忙碌卡: %s' "${busy[*]}" >&2
+printf '\n' >&2
+exit 1

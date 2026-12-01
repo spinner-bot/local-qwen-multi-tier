@@ -63,6 +63,16 @@ esac
             else:
                 self.fail("GPU 查询在超时后仍占用进程")
 
+    async def test_unreadable_topology_keeps_the_catalogue_available(self):
+        scheduler = Scheduler(FakeBackend())
+        with patch("local_qwen.model_catalogue.gpu_groups", side_effect=FileNotFoundError()), patch(
+                "local_qwen.model_catalogue.weight_states", return_value={"l1":"ready"}), patch(
+                "local_qwen.model_catalogue.inspect_groups") as probe:
+            data = await ModelCatalogue().read([get_tier("l1")], scheduler)
+        probe.assert_not_called()
+        row, = data["data"]
+        self.assertEqual((row["gpu_capacity"], row["weights"]), ("unknown", "ready"))
+
     async def test_concurrent_readers_share_probe_and_expiry_rechecks(self):
         tier = get_tier("l1")
         catalogue = ModelCatalogue()

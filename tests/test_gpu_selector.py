@@ -82,6 +82,17 @@ class GpuSelectorTests(unittest.TestCase):
         fake.write_text("#!/bin/sh\nexit 1\n")
         self.assertEqual(self.run_selector("--inspect", "3").stdout, "3 unknown\n")
 
+    def test_groups_never_combine_and_fallback_to_another_group(self):
+        (self.bin_dir / "nvidia-smi").write_text(
+            "#!/bin/sh\ncase \"$*\" in *memory.used*) echo 100;; esac\n")
+        split = self.run_selector(4, "0,1,4,5")
+        self.assertEqual(split.returncode, 1)
+        self.assertIn("仅找到 2 张", split.stderr)
+        self.assertEqual(self.run_selector(4, "0,4,1,5,6,7").stdout.strip(), "4,5,6,7")
+        self.assertEqual(self.run_selector(2, "0,4,2,6").stdout.strip(), "0,2")
+        self.assertEqual(self.run_selector(5, "0,1,2,3,4,5,6,7").returncode, 2)
+        self.assertEqual(self.run_selector(1, "").returncode, 1)
+
     def test_fails_when_pool_has_too_few_free_cards(self):
         result = self.run_selector(1, "1")
         self.assertNotEqual(result.returncode, 0)
