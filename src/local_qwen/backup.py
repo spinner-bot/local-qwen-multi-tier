@@ -32,7 +32,8 @@ def check_database(path):
 def account_ids(path):
     with closing(readonly(path)) as db:
         rows = db.execute("SELECT id, digest IS NOT NULL FROM accounts ORDER BY id").fetchall()
-    if any(not re.fullmatch("[a-f0-9]{32}", uid) or has_token for uid, has_token in rows):
+    if any(not isinstance(uid, str) or not re.fullmatch("[a-f0-9]{32}", uid) or has_token
+           for uid, has_token in rows):
         raise ValueError("备份中的账号标识或令牌状态无效")
     return [uid for uid, _ in rows]
 
@@ -91,8 +92,15 @@ def backup(root: Path, target: Path):
                     "files": files}
             archive.writestr(MANIFEST, json.dumps(info, sort_keys=True))
         payload.chmod(0o600)
-        # link publishes a completed archive and cannot overwrite a racing writer.
+        with payload.open("rb") as completed:
+            os.fsync(completed.fileno())
+        # Publish only after flushing the archive, without replacing a racing writer.
         os.link(payload, target)
+        directory = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
     return target
 
 
