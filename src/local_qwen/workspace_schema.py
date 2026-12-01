@@ -44,7 +44,12 @@ OBJECTS = {
 # Older installations predate these fields. The same definitions serve detection and repair.
 ADDED_COLUMNS = {
     "sessions": {"project": "TEXT NOT NULL DEFAULT ''"},
-    "messages": {"origin_tier": "TEXT", "finish_reason": "TEXT CHECK(finish_reason = 'length')"},
+    "messages": {
+        "origin_tier": "TEXT",
+        "finish_reason": "TEXT CHECK(finish_reason = 'length')",
+        "history_total_turns": "INTEGER CHECK(history_total_turns >= 0)",
+        "history_included_turns": "INTEGER CHECK(history_included_turns BETWEEN 0 AND history_total_turns)",
+    },
     "turn_receipts": {"omitted_turns": "INTEGER NOT NULL DEFAULT 0"},
 }
 
