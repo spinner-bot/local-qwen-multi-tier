@@ -138,7 +138,7 @@ def main():
                 emit(catalogue, True)
             else:
                 weights = {"ready":"权重已备齐", "incomplete":"权重校验未通过", "unknown":"权重状态未知"}
-                capacity = {"enough":"空闲卡足够", "insufficient":"同组空闲卡不足", "unknown":"空闲卡待确认"}
+                capacity = {"enough":"冷启动空闲卡足够", "insufficient":"冷启动同组空闲卡不足", "unknown":"冷启动空闲卡待确认"}
                 runtime = {"warm":"已加载", "loading":"正在加载", "standby":"待机"}
                 if catalogue["sampled_at"]:
                     print("GPU 观测时间", catalogue["sampled_at"])
