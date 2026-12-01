@@ -816,6 +816,21 @@ form("fork", async () => {
     el("fork-error").hidden = false;
   }
 });
+async function saveDownload(response, filename, signal) {
+  const file = await response.blob();
+  if (signal.aborted) return;
+  const url = URL.createObjectURL(file);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  try {
+    document.body.append(link);
+    link.click();
+  } finally {
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
 let exportController = null;
 function resetExport() {
   if (exportController) exportController.abort();
@@ -833,19 +848,8 @@ async function downloadSession(format) {
   try {
     const response = await request("/api/sessions/"+encodeURIComponent(id)+"/export?format="+format,
                                    "GET", undefined, controller.signal);
-    const file = await response.blob();
-    if (controller.signal.aborted) return;
-    const url = URL.createObjectURL(file);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "qwen-"+id.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0,64)+"."+format;
-    try {
-      document.body.append(link);
-      link.click();
-    } finally {
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    }
+    const safeId = id.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0,64);
+    await saveDownload(response, "qwen-"+safeId+"."+format, controller.signal);
   } catch (error) {
     if (!controller.signal.aborted) notice(error.message);
   } finally {
