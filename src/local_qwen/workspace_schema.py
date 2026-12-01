@@ -37,6 +37,9 @@ OBJECTS = {
         request_key TEXT PRIMARY KEY, digest TEXT NOT NULL, tier TEXT NOT NULL,
         session_id TEXT UNIQUE REFERENCES sessions(id) ON DELETE SET NULL
     )""",
+    "memory_import_receipts": """CREATE TABLE IF NOT EXISTS memory_import_receipts (
+        request_key TEXT PRIMARY KEY, digest TEXT NOT NULL, revision TEXT NOT NULL, result TEXT NOT NULL
+    )""",
     "daily_usage": """CREATE TABLE IF NOT EXISTS daily_usage (
         day TEXT NOT NULL, model TEXT NOT NULL, source TEXT NOT NULL,
         requests INTEGER NOT NULL, reported_requests INTEGER NOT NULL,
