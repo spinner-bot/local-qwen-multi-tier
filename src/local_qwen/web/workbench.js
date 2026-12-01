@@ -4,6 +4,7 @@ const state = {token:"", session:null, sessions:[], query:"", before:null, after
 let noticeTimer;
 let memoryBase = null;
 let forkAttempt = null;
+let renameBase = null;
 let modelCatalogue = null;
 let statusSequence = 0;
 let appliedStatus = 0;
@@ -25,8 +26,9 @@ function logout() {
   el("login").hidden = false;
   el("runtime").textContent = "";
   resetExport();
+  resetRename();
   resetFork();
-  el("open-fork").hidden = el("export-menu").hidden = true;
+  el("open-rename").hidden = el("open-fork").hidden = el("export-menu").hidden = true;
   modelCatalogue = null;
   withdrawing.clear();
   appliedStatus = ++statusSequence;
@@ -56,6 +58,7 @@ async function request(path, method, data, signal, headers={}) {
     if (response.status === 401 && token === state.token) logout();
     const failure = new Error(typeof error.detail === "string" ? error.detail : "请求失败 ("+response.status+")");
     failure.status = response.status;
+    if (error.code === "title_changed") failure.currentTitle = error.current_title;
     throw failure;
   }
   return response;
@@ -199,10 +202,13 @@ function renderSessions() {
     return item;
   }));
 }
-async function list(append=false, query=state.query) {
-  const params = new URLSearchParams({limit:"30", offset:String(append ? state.sessions.length : 0)});
+function readSessions(query, offset, limit) {
+  const params = new URLSearchParams({limit:String(limit), offset:String(offset)});
   if (query) params.set("q", query);
-  const rows = await api("/api/sessions?" + params);
+  return api("/api/sessions?" + params);
+}
+async function list(append=false, query=state.query) {
+  const rows = await readSessions(query, append ? state.sessions.length : 0, 30);
   state.query = el("query").value = query;
   state.sessions = append ? state.sessions.concat(rows) : rows;
   renderSessions();
@@ -315,6 +321,29 @@ function followingLatest() {
   const history = el("messages");
   return history.scrollHeight-history.scrollTop-history.clientHeight < 40;
 }
+async function reflectTitle(id, epoch, title) {
+  state.session.title = title;
+  el("title").textContent = title || "新会话";
+  const listed = state.sessions.find(row => row.id === id);
+  if (listed) listed.title = title;
+  renderSessions();
+  const query = state.query;
+  if (!query) return;
+  // A title-only hit may have entered or left the current search.
+  const count = Math.max(30, state.sessions.length);
+  const rows = [];
+  while (rows.length <= count) {
+    const limit = Math.min(100, count+1-rows.length);
+    const page = await readSessions(query, rows.length, limit);
+    if (!ownsView(id, epoch) || state.query !== query || state.session.title !== title) return;
+    rows.push(...page);
+    if (page.length < limit) break;
+  }
+  state.sessions = rows.slice(0,count);
+  el("more").hidden = rows.length <= count;
+  el("no-matches").hidden = state.sessions.length > 0;
+  renderSessions();
+}
 async function followSession(id, epoch, head) {
   if (!head) {
     closeConversation(true);
@@ -325,11 +354,8 @@ async function followSession(id, epoch, head) {
     return;
   }
   if (state.session.title !== head.title) {
-    state.session.title = head.title;
-    const listed = state.sessions.find(row => row.id === id);
-    if (listed) listed.title = head.title;
-    el("title").textContent = head.title || "新会话";
-    renderSessions();
+    await reflectTitle(id, epoch, head.title);
+    if (!ownsView(id, epoch)) return;
   }
   if (head.latest_id < state.lastMessage) {
     const page = await historyData(id);
@@ -377,14 +403,14 @@ async function openSession(id, match=null, preserveDraft=false) {
   el("title").textContent=detail.title || "新会话";
   el("context").textContent=[detail.tier.toUpperCase(),detail.project].filter(Boolean).join(" · ");
   if (switching && !preserveDraft) el("prompt").value="";
-  if (switching) resetFork();
+  if (switching) { resetFork(); resetRename(); }
   el("send").hidden=false; el("pending").textContent="";
   el("scope").replaceChildren(new Option("个人",""));
   if (detail.project) el("scope").add(new Option(detail.project,detail.project));
   el("key").value=el("value").value="";
   resetMemoryEditor();
   resetExport();
-  el("open-fork").hidden=el("export-menu").hidden=el("compose").hidden=el("remove").hidden=false;
+  el("open-rename").hidden=el("open-fork").hidden=el("export-menu").hidden=el("compose").hidden=el("remove").hidden=false;
   if (window.matchMedia("(max-width:550px)").matches && el("title").getBoundingClientRect().top >= innerHeight) {
     el("title").scrollIntoView({block:"start"});
   }
@@ -486,7 +512,8 @@ form("save",async () => {
 });
 function closeConversation(preserveDraft) {
   state.session=null; state.retry=null; state.lastMessage=0;
-  resetFork(); resetExport(); el("open-fork").hidden=el("export-menu").hidden=true;
+  resetRename(); resetFork(); resetExport();
+  el("open-rename").hidden=el("open-fork").hidden=el("export-menu").hidden=true;
   el("messages").replaceChildren();
   el("title").textContent="选择或新建会话"; el("context").textContent="";
   el("history-nav").hidden=el("remove").hidden=el("send").hidden=true;
@@ -495,6 +522,56 @@ function closeConversation(preserveDraft) {
   el("pending").textContent=el("compose").hidden ? "" : "原会话已删除，可在新会话继续这份草稿。";
   state.before=state.after=null;
 }
+function resetRename() {
+  el("rename-dialog").close();
+  renameBase = null;
+  el("rename-title").value = "";
+  el("rename-error").textContent = "";
+  el("rename-error").hidden = true;
+  el("rename-save").textContent = "保存标题";
+}
+el("open-rename").onclick = () => {
+  if (!state.session || state.busy) return;
+  resetRename();
+  renameBase = state.session.title;
+  el("rename-title").value = renameBase;
+  el("rename-dialog").showModal();
+  el("rename-title").select();
+};
+el("rename-cancel").onclick = resetRename;
+el("rename-dialog").oncancel = event => {
+  event.preventDefault();
+  if (!state.busy) resetRename();
+};
+form("rename", async () => {
+  const id = state.session.id, epoch = state.epoch, title = el("rename-title").value.trim();
+  const errorBox = el("rename-error");
+  if (!title || Array.from(title).length > 100 || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(title)) {
+    errorBox.textContent = "请输入 1 到 100 个字符的单行标题。";
+    errorBox.hidden = false;
+    return;
+  }
+  let result;
+  try {
+    result = await api("/api/sessions/"+id, "PATCH", {title, expected_title:renameBase});
+  } catch (error) {
+    if (!ownsView(id, epoch)) return;
+    if (error.status === 404) { await followSession(id, epoch, null); return; }
+    if (error.status === 412 && typeof error.currentTitle === "string") {
+      renameBase = error.currentTitle;
+      errorBox.textContent = "另一终端已改名为「"+(renameBase || "新会话")+"」。请核对后再保存你的标题。";
+      el("rename-save").textContent = "核对后保存";
+    } else {
+      errorBox.textContent = error.message;
+    }
+    errorBox.hidden = false;
+    return;
+  }
+  if (!ownsView(id, epoch)) return;
+  resetRename();
+  setTimeout(() => { if (ownsView(id, epoch) && !el("rename-dialog").open) el("open-rename").focus(); }, 0);
+  await reflectTitle(id, epoch, result.title);
+});
 function resetFork() {
   forkAttempt = null;
   el("fork-dialog").close();
