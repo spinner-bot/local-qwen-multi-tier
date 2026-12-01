@@ -288,8 +288,8 @@ def conversation(args, api):
                 else:
                     reply = api.call(path+"/turns","POST",{"content":text},key)
             except (ValueError, OSError, HTTPException, KeyboardInterrupt):
-                print("用原问题作为 --prompt 重试，可复用 --session "+session["id"]+" --request-key "+key,
-                      file=sys.stderr)
+                print("尚未确认本轮回答。用原问题作为 --prompt 重试，可复用 --session "
+                      +session["id"]+" --request-key "+key, file=sys.stderr)
                 raise
             if reply.get("omitted_history_turns"):
                 print("本次少带入的历史轮数", reply["omitted_history_turns"], file=sys.stderr)
