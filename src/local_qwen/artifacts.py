@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import sys
 from pathlib import Path
 
 from .config import MODEL_REGISTRY
@@ -57,7 +58,14 @@ def _registry() -> list[dict[str, str]]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="校验本地模型权重和分片完整性")
     parser.add_argument("tiers", nargs="*", help="层级，如 l1 l2；省略时检查非 optional 模型")
+    parser.add_argument("--deep", action="store_true", help="根据本地下载记录逐文件核验内容摘要")
+    parser.add_argument("--json", action="store_true", help="输出深度核验的逐文件 JSON 报告")
+    parser.add_argument("--all", action="store_true", help="同时检查注册表中的可选模型")
     args = parser.parse_args(argv)
+    if args.all and args.tiers:
+        parser.error("--all 与指定层级不能同时使用")
+    if args.json and not args.deep:
+        parser.error("--json 需要 --deep")
     rows = _registry()
     selected = {name.lower() for name in args.tiers}
     if selected:
@@ -66,8 +74,29 @@ def main(argv: list[str] | None = None) -> int:
         missing = selected - found
         if missing:
             parser.error(f"未知层级：{', '.join(sorted(missing))}")
-    else:
+    elif not args.all:
         rows = [row for row in rows if row.get("status", "").lower() != "optional"]
+    if args.deep:
+        from .artifact_audit import audit_model_dir
+
+        reports = []
+        for row in rows:
+            tier = row["tier"].lower()
+            report = audit_model_dir(Path(row["local_path"]))
+            reports.append({"tier": tier, "model": row["model"], **report})
+            output = sys.stderr if args.json else sys.stdout
+            status = "OK" if report["verified"] else "FAIL"
+            print(f"{status} {tier}: {report['indexed_shards']} 个索引分片，"
+                  f"读取 {report['bytes_read']} 字节，{report['elapsed_seconds']:.2f} 秒",
+                  file=output, flush=True)
+            for error in report["errors"]:
+                print(f"  {error}", file=output)
+            for item in report["files"]:
+                if item["status"] != "verified":
+                    print(f"  {item['name']} {item['status']} {item.get('detail', '')}", file=output)
+        if args.json:
+            print(json.dumps({"schema_version": 1, "models": reports}, ensure_ascii=False, indent=2))
+        return int(not reports or not all(report["verified"] for report in reports))
     failed = False
     for row in rows:
         tier = row.get("tier", "?").lower()
