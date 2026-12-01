@@ -196,6 +196,8 @@ class AdminUsageTests(unittest.TestCase):
         human = self.cli("--user", "corrupt")
         self.assertEqual(human.returncode, 3)
         self.assertIn("部分账号读取失败", human.stdout)
+        self.assertIn("没有可统计的账号", human.stdout)
+        self.assertNotIn("可统计账号小计", human.stdout)
 
     def test_wal_snapshot_reads_committed_changes_with_writer_in_progress(self):
         store = self.workspace("writer")
