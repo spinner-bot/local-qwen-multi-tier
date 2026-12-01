@@ -1,6 +1,8 @@
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -70,6 +72,24 @@ class HistoryNavigation(unittest.TestCase):
         self.assertEqual(self.client.get(self.path, headers=self.other, params={"through":anchor}).status_code, 404)
         self.assertEqual(self.client.get(self.path).status_code, 401)
         self.assertEqual(self.client.get(self.path, headers=self.auth, params={"through":99999}).status_code, 404)
+
+    def test_history_page_uses_existing_session_and_id_index(self):
+        self.store.append_turn(self.sid, "问", "答")
+        anchor = self.store.messages_after(self.sid, 0, 1)[0]["id"]
+        connect = sqlite3.connect
+        for kwargs in ({}, {"before":anchor}, {"after":anchor}, {"through":anchor}):
+            statements = []
+            def traced(path):
+                db = connect(path)
+                db.set_trace_callback(statements.append)
+                return db
+            with patch("local_qwen.store.sqlite3.connect", traced):
+                self.store.history_page(self.sid, 40, **kwargs)
+            query, = [s for s in statements if s.startswith("SELECT id,role,content,created_at")]
+            with connect(self.store.path) as db:
+                steps = [row[-1] for row in db.execute("EXPLAIN QUERY PLAN "+query)]
+            self.assertTrue(any("SEARCH messages USING INDEX messages_by_session" in step for step in steps), steps)
+            self.assertFalse(any("TEMP B-TREE" in step for step in steps), steps)
 
     def test_empty_edges_size_and_ambiguous_or_overflowing_cursors(self):
         page = self.page()
