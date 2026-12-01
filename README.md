@@ -38,6 +38,7 @@ scripts/qwen-remote withdraw <请求ID>
 scripts/qwen-remote chat --model l2 --project 研发
 scripts/qwen-remote sessions
 scripts/qwen-remote sessions --search '误差系数'
+scripts/qwen-remote rename <会话ID> '实验复核记录'
 scripts/qwen-remote chat --session <会话ID> --prompt '继续刚才的话题'
 scripts/qwen-remote chat --stream --session <会话ID> --prompt '逐步解释结果'
 scripts/qwen-remote history <会话ID>
@@ -75,6 +76,10 @@ scripts/qwen-remote --json memories --project 研发
 可用 `--json` 输出机器可读结果。发送失败时，客户端输出会话 ID 和请求键；对同一会话和问题使用相同的 `--request-key` 可以取回已保存的回答。网页和远程命令行共用同一份会话记录。有状态会话正常携带最近 20 轮问答；如果模型报告超出窗口，网关会减少本次带入的较早轮次，保留显式记忆和当前问题，并告诉客户端额外省略了多少轮。历史记录仍可完整查阅。
 
 在工作台侧栏的「查找会话」输入标题、项目名或记得的一段原文，点击结果可继续对话。远程命令行使用 `sessions --search`，API 使用 `GET /api/sessions?q=关键词`。最多输入 128 个字符，按字面子串查找，英文字母忽略 ASCII 大小写，`%` 和 `_` 也可以直接查找。结果仅来自当前账号，按最近活动排序。正文命中时显示最近一次匹配附近的文字。
+
+点击会话标题旁的「改名」可在第一次提问前或之后命名。网页、搜索结果、导出和从该会话新建的分支都会使用新标题。其他设备上已打开的同一会话在下一次前台同步时更新。两端同时编辑时，网页保留你的草稿并显示当前服务器标题，可核对后再保存。改名保留最近问答的排列顺序。
+
+自动化程序可向 `PATCH /api/sessions/{id}` 发送 `{"title":"实验复核记录","expected_title":"此前读到的标题"}`。新标题去除首尾空白后应为 1–100 个字符的单行文本。未命名会话的原名为 `""`。成功返回 `id` 和 `title`。当前已经是目标标题时，重试也成功。其他设备改成不同标题时返回 HTTP 412、`code=title_changed` 和 `current_title`。远程命令行可用 `rename <会话ID> '新标题' --if-title '原名'` 指定这一条件，省略时会在提交前读取现名。
 
 打开会话时，网页先读取最近 40 条消息。「更早消息」可以往前翻。点击正文搜索结果会定位并高亮原文，可以查看较新消息或直接回到最新。翻页保留当前草稿，从旧记录发送消息会回到最近的对话。
 
