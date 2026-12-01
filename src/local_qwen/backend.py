@@ -11,7 +11,11 @@ from .config import REPO_ROOT, Tier
 
 
 class Unavailable(RuntimeError):
-    pass
+    code = "backend_unavailable"
+
+
+class NoAvailableGPUs(Unavailable):
+    code = "insufficient_gpus"
 
 
 def gpu_groups():
@@ -57,7 +61,7 @@ class Backend:
                     pass
                 await asyncio.sleep(1)
         if self.process.returncode == 75:
-            raise Unavailable(f"{tier.name} 需要同组 {tier.tp} 张空闲 GPU，稍后重试")
+            raise NoAvailableGPUs(f"{tier.name} 需要同组 {tier.tp} 张空闲 GPU，稍后重试")
         raise Unavailable(f"{tier.name} 启动失败，请检查管理目录下的 {tier.name}.log")
 
     async def stop(self):

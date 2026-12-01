@@ -1,0 +1,120 @@
+{
+  "started_at": "2026-12-01T18:35:04+00:00",
+  "catalogue_sampled_at": "2026-12-01T18:35:03+00:00",
+  "results": [
+    {
+      "id": "l1",
+      "checkpoint": "Qwen3.5-4B",
+      "weights": "ready",
+      "required_gpus": 1,
+      "status": "deferred",
+      "checks": [
+        {
+          "case": "json_arithmetic",
+          "status": "deferred",
+          "http_status": 503,
+          "code": "insufficient_gpus",
+          "detail": "HTTP 503  l1 需要同组 1 张空闲 GPU，稍后重试",
+          "request_id": "ed1de66720b54eb4a425533cc0387900",
+          "elapsed_ms": 3041.68
+        }
+      ]
+    },
+    {
+      "id": "l2",
+      "checkpoint": "Qwen3.5-9B",
+      "weights": "ready",
+      "required_gpus": 1,
+      "status": "deferred",
+      "checks": [
+        {
+          "case": "json_arithmetic",
+          "status": "deferred",
+          "http_status": 503,
+          "code": "insufficient_gpus",
+          "detail": "HTTP 503  l2 需要同组 1 张空闲 GPU，稍后重试",
+          "request_id": "5b213fe6b16345b79e9b385e6243e886",
+          "elapsed_ms": 3036.08
+        }
+      ]
+    },
+    {
+      "id": "l3",
+      "checkpoint": "Qwen3.5-27B-GPTQ-Int4",
+      "weights": "ready",
+      "required_gpus": 1,
+      "status": "deferred",
+      "checks": [
+        {
+          "case": "json_arithmetic",
+          "status": "deferred",
+          "http_status": 503,
+          "code": "insufficient_gpus",
+          "detail": "HTTP 503  l3 需要同组 1 张空闲 GPU，稍后重试",
+          "request_id": "10e65ca0ef7a426c941b702a8c26a685",
+          "elapsed_ms": 3036.86
+        }
+      ]
+    },
+    {
+      "id": "l3q",
+      "checkpoint": "Qwen3.5-27B",
+      "weights": "ready",
+      "required_gpus": 2,
+      "status": "deferred",
+      "checks": [
+        {
+          "case": "json_arithmetic",
+          "status": "deferred",
+          "http_status": 503,
+          "code": "insufficient_gpus",
+          "detail": "HTTP 503  l3q 需要同组 2 张空闲 GPU，稍后重试",
+          "request_id": "86c59a9efbdf4f53b5c674348751d123",
+          "elapsed_ms": 3036.33
+        }
+      ]
+    },
+    {
+      "id": "l4",
+      "checkpoint": "Qwen3.5-35B-A3B-GPTQ-Int4",
+      "weights": "ready",
+      "required_gpus": 1,
+      "status": "deferred",
+      "checks": [
+        {
+          "case": "json_arithmetic",
+          "status": "deferred",
+          "http_status": 503,
+          "code": "insufficient_gpus",
+          "detail": "HTTP 503  l4 需要同组 1 张空闲 GPU，稍后重试",
+          "request_id": "a48835d7677e4fc59f2d2488a88e326d",
+          "elapsed_ms": 3035.21
+        }
+      ]
+    },
+    {
+      "id": "l5",
+      "checkpoint": "Qwen3.5-122B-A10B-GPTQ-Int4",
+      "weights": "ready",
+      "required_gpus": 4,
+      "status": "deferred",
+      "checks": [
+        {
+          "case": "json_arithmetic",
+          "status": "deferred",
+          "http_status": 503,
+          "code": "insufficient_gpus",
+          "detail": "HTTP 503  l5 需要同组 4 张空闲 GPU，稍后重试",
+          "request_id": "b3214c4c71734c9a8c2956b915b1d8e2",
+          "elapsed_ms": 4036.86
+        }
+      ]
+    }
+  ],
+  "counts": {
+    "passed": 0,
+    "failed": 0,
+    "deferred": 6
+  },
+  "backend": "vllm_gpu"
+}

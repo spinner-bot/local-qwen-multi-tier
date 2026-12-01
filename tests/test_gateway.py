@@ -44,6 +44,16 @@ class GatewayTests(unittest.TestCase):
             self.assertEqual(response.status_code, code)
         self.assertEqual(self.engine.starts, [])
 
+    def test_rejected_completions_get_unique_gateway_ids_before_scheduling(self):
+        replies = [self.client.post("/v1/chat/completions", json=self.body),
+                   self.client.post("/v1/chat/completions", headers=self.auth, json={}),
+                   self.client.post("/v1/chat/completions", headers=self.auth, content=b"x" * (1024**2 + 1))]
+        self.assertEqual([r.status_code for r in replies], [401, 422, 413])
+        ids = {r.headers["X-Request-ID"] for r in replies}
+        self.assertEqual(len(ids), 3)
+        self.assertTrue(all(len(i) == 32 for i in ids))
+        self.assertFalse(self.engine.starts)
+
     def test_json_and_stream_proxy_preserve_upstream_credentials(self):
         for stream in [False, True]:
             response = self.client.post("/v1/chat/completions", headers=self.auth, json={**self.body,"stream":stream})
