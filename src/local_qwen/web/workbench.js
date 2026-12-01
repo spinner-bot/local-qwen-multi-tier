@@ -849,12 +849,13 @@ function showMemoryReview(text) {
 }
 function reviewText(result) {
   const lines = ["将新增 "+result.missing+" 条，内容相同 "+result.same+" 条，保留已有冲突值 "+result.conflicts+" 条。"];
-  for (const item of result.conflict_items) lines.push("冲突 · "+(item.project || "个人")+" · "+item.key);
+  const scope = project => project ? "项目 "+JSON.stringify(project) : "个人";
+  for (const item of result.conflict_items) lines.push("冲突 · "+scope(item.project)+" · "+JSON.stringify(item.key));
   if (result.conflicts > result.conflict_items.length) lines.push("仅列出前 "+result.conflict_items.length+" 个冲突。");
   if (result.over_limit_scopes) {
     lines.push("有 "+result.over_limit_scopes+" 个范围超过每范围 "+result.scope_limit+" 条的额度。");
     for (const item of result.over_limit_items) {
-      lines.push((item.project || "个人")+" · 已有 "+item.existing+" 条，待新增 "+item.missing+" 条");
+      lines.push(scope(item.project)+" · 已有 "+item.existing+" 条，待新增 "+item.missing+" 条");
     }
   }
   return lines.join("\n");
