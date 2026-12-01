@@ -30,7 +30,7 @@ def main():
         assert not calls
 
         def lose_receipt():
-            tab.js("""const originalFetch=window.fetch.bind(window);
+            tab.js("""(()=>{const originalFetch=window.fetch.bind(window);
                 window.fetch=async (...args)=>{
                     const response=await originalFetch(...args);
                     if(String(args[0]).endsWith('/turns')){
@@ -39,7 +39,7 @@ def main():
                         throw new TypeError('测试连接中断');
                     }
                     return response;
-                }""".replace("const originalFetch", "var originalFetch"))
+                };})()""")
         lose_receipt()
         tab.submit("compose", {"prompt":prompt, "max-tokens":"1"})
         assert tab.js("state.retry.maxTokens===1 && el('max-tokens').value==='1'")
