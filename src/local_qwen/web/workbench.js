@@ -9,6 +9,7 @@ let renameBase = null;
 let deleteReview = null;
 let titleSearchDirty = false;
 let projectPage = [];
+let projectSequence = 0;
 let modelCatalogue = null;
 let statusSequence = 0;
 let appliedStatus = 0;
@@ -36,6 +37,7 @@ function logout(reason="") {
   resetExport();
   resetImport();
   projectPage = [];
+  projectSequence++;
   el("project-filter").replaceChildren(new Option("全部项目",""));
   el("project-filter-label").hidden = false;
   el("more-projects").hidden = true;
@@ -238,15 +240,18 @@ function projectLabel(name) {
   return ["全部项目","未分项目"].includes(name) ? "项目「"+name+"」" : name;
 }
 async function refreshProjects(append=false) {
+  const sequence = ++projectSequence;
   const params = new URLSearchParams({limit:"101"});
   if (append) params.set("after", projectPage[projectPage.length-1].project);
   let rows;
   try { rows = await api("/api/projects?"+params); }
   catch (error) {
+    if (sequence !== projectSequence) return;
     if (error.status !== 404 || state.project !== null) throw error;
     el("project-filter-label").hidden = el("more-projects").hidden = true;
     return;
   }
+  if (sequence !== projectSequence) return;
   projectPage = (append ? projectPage : []).concat(rows.slice(0,100));
   const select = el("project-filter");
   const names = new Map(projectPage.map(row => [row.project, row.session_count]));
