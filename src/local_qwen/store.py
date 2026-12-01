@@ -103,6 +103,28 @@ class ConversationStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def search_sessions(self, query: str, limit: int, offset: int) -> list[dict]:
+        query = query.strip()
+        if not query:
+            return self.list_sessions(limit, offset)
+        with self._connect() as db:
+            rows = db.execute(
+                """SELECT s.*,
+                          (SELECT count(*) FROM messages WHERE session_id=s.id) AS message_count,
+                          substr(hit.content, max(1, instr(lower(hit.content), lower(:q)) - 20),
+                                 length(:q) + 60) AS match_excerpt
+                   FROM sessions AS s
+                   LEFT JOIN messages AS hit ON hit.id = (
+                       SELECT m.id FROM messages AS m
+                       WHERE m.session_id=s.id AND instr(lower(m.content), lower(:q)) > 0
+                       ORDER BY m.id DESC LIMIT 1)
+                   WHERE instr(lower(s.title), lower(:q)) > 0
+                      OR instr(lower(s.project), lower(:q)) > 0 OR hit.id IS NOT NULL
+                   ORDER BY s.updated_at DESC, s.rowid DESC LIMIT :limit OFFSET :offset""",
+                {"q": query, "limit": limit, "offset": offset},
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def receipt(self, session_id: str, request_key: str):
         with self._connect() as db:
             row = db.execute("""SELECT r.fingerprint, r.omitted_turns, m.content FROM turn_receipts r
