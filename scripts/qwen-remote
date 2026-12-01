@@ -17,6 +17,13 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+class GatewayError(ValueError):
+    def __init__(self, status, code, detail):
+        super().__init__(f"HTTP {status}  {detail}")
+        self.status = status
+        self.code = code
+
+
 class Client:
     def __init__(self, url, token):
         url = url.rstrip("/")
@@ -30,7 +37,7 @@ class Client:
         self.token = token
         self.opener = build_opener(NoRedirect)
 
-    def call(self, path, method="GET", body=None, request_key=None, *, memory_revision=None):
+    def open(self, path, method="GET", body=None, request_key=None, *, memory_revision=None):
         headers = {"Authorization":"Bearer "+self.token, "Content-Type":"application/json"}
         if request_key:
             headers["Idempotency-Key"] = request_key
@@ -39,14 +46,20 @@ class Client:
         payload = None if body is None else json.dumps(body, ensure_ascii=False).encode()
         request = Request(self.url+path, data=payload, method=method, headers=headers)
         try:
-            with self.opener.open(request, timeout=1500) as res:
-                return None if res.status == 204 else json.load(res)
+            return self.opener.open(request, timeout=1500)
         except HTTPError as exc:
-            try:
-                detail = json.load(exc).get("detail")
-            except (ValueError, AttributeError):
-                detail = exc.reason
-            raise ValueError(f"HTTP {exc.code}  {detail}") from None
+            with exc:
+                try:
+                    error = json.load(exc)
+                except ValueError:
+                    error = {}
+                if not isinstance(error, dict):
+                    error = {}
+                raise GatewayError(exc.code, error.get("code"), error.get("detail") or exc.reason) from None
+
+    def call(self, path, method="GET", body=None, request_key=None, *, memory_revision=None):
+        with self.open(path, method, body, request_key, memory_revision=memory_revision) as res:
+            return None if res.status == 204 else json.load(res)
 
 
 def emit(value, as_json):
