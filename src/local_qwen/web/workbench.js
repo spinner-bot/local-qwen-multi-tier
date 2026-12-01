@@ -65,7 +65,7 @@ async function refreshStatus() {
 function renderSessions() {
   el("sessions").replaceChildren(...state.sessions.map(s => {
     const item = button(s.title || ("新会话 · "+s.tier.toUpperCase()), () => openSession(s.id));
-    item.setAttribute("aria-current", String(s.id === state.session?.id));
+    item.setAttribute("aria-current", String(!!state.session && s.id === state.session.id));
     return item;
   }));
 }
@@ -108,7 +108,7 @@ async function openSession(id) {
   do {
     detail=await api("/api/sessions/"+id+"?limit=200&after="+after);
     rows.push(...detail.messages);
-    if (detail.messages.length) after=detail.messages.at(-1).id;
+    if (detail.messages.length) after=detail.messages[detail.messages.length-1].id;
   } while (detail.has_more);
   state.session=detail;
   el("title").textContent=detail.title || "新会话";
@@ -172,4 +172,4 @@ form("compose",async () => {
     state.abort=null; el("cancel").hidden=true; el("pending").textContent="";
   }
 });
-el("cancel").onclick=() => state.abort?.abort();
+el("cancel").onclick=() => { if (state.abort) state.abort.abort(); };
