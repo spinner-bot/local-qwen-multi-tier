@@ -49,7 +49,7 @@ def verify(tab, accounts, token, url):
         store.append_turn(sid,f"班次附件{i}", "已核对")
     tab.submit("search",{"query":"桌面新增交接"})
     tab.js("el('sessions').querySelector('button').click()")
-    tab.wait("!state.busy && !el('latest').hidden && el('messages').querySelector('mark')")
+    tab.wait("!state.busy && !el('latest').hidden && el('messages').querySelector('mark')!==null")
     tab.js("el('remove').click()")
     tab.submit("delete-session",{})
     tab.wait("!state.busy && !el('delete-change').hidden && el('messages').textContent.includes('班次附件23')")
