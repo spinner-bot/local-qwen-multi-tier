@@ -57,6 +57,9 @@ class ConversationStore:
             )
             db.execute("BEGIN IMMEDIATE")
             columns = {row["name"] for row in db.execute("PRAGMA table_info(sessions)")}
+            receipt_columns = {row["name"] for row in db.execute("PRAGMA table_info(turn_receipts)")}
+            if "omitted_turns" not in receipt_columns:
+                db.execute("ALTER TABLE turn_receipts ADD COLUMN omitted_turns INTEGER NOT NULL DEFAULT 0")
             if "project" not in columns:
                 db.execute("ALTER TABLE sessions ADD COLUMN project TEXT NOT NULL DEFAULT ''")
         self.path.chmod(0o600)
@@ -102,12 +105,12 @@ class ConversationStore:
 
     def receipt(self, session_id: str, request_key: str):
         with self._connect() as db:
-            row = db.execute("""SELECT r.fingerprint, m.content FROM turn_receipts r
+            row = db.execute("""SELECT r.fingerprint, r.omitted_turns, m.content FROM turn_receipts r
                 JOIN messages m ON m.id=r.answer_id WHERE r.session_id=? AND r.request_key=?""", (session_id, request_key)).fetchone()
         return dict(row) if row else None
 
     def append_turn(self, session_id: str, user_text: str, assistant_text: str,
-                    *, request_key: str = "", fingerprint: str = "") -> None:
+                    *, request_key: str = "", fingerprint: str = "", omitted_turns: int = 0) -> None:
         now = _now()
         with self._connect() as db:
             row = db.execute("SELECT title FROM sessions WHERE id = ?", (session_id,)).fetchone()
@@ -122,8 +125,8 @@ class ConversationStore:
                 ],
             )
             if request_key:
-                db.execute("""INSERT INTO turn_receipts(session_id,request_key,fingerprint,answer_id)
-                    VALUES (?,?,?,last_insert_rowid())""", (session_id, request_key, fingerprint))
+                db.execute("""INSERT INTO turn_receipts(session_id,request_key,fingerprint,answer_id,omitted_turns)
+                    VALUES (?,?,?,last_insert_rowid(),?)""", (session_id, request_key, fingerprint, omitted_turns))
             db.execute(
                 "UPDATE sessions SET title = ?, updated_at = ? WHERE id = ?",
                 (title, now, session_id),
