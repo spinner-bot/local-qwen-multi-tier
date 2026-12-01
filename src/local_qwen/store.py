@@ -38,6 +38,12 @@ def session_head(path: Path, session_id: str) -> dict | None:
     return dict(row) if row else None
 
 
+def recent_messages(db, session_id, limit):
+    rows = db.execute("SELECT role, content FROM messages WHERE session_id=? ORDER BY id DESC LIMIT ?",
+                      (session_id, limit)).fetchall()
+    return [dict(row) for row in reversed(rows)]
+
+
 def public_message(row):
     return {name: value for name, value in dict(row).items() if value is not None}
 
@@ -240,14 +246,17 @@ class ConversationStore:
 
     def history(self, session_id: str, limit: int = 40) -> list[dict[str, str]]:
         with self._connect() as db:
-            rows = db.execute(
-                """SELECT role, content FROM (
-                       SELECT id, role, content FROM messages
-                       WHERE session_id = ? ORDER BY id DESC LIMIT ?
-                   ) ORDER BY id""",
-                (session_id, limit),
-            ).fetchall()
-        return [{"role": row["role"], "content": row["content"]} for row in rows]
+            return recent_messages(db, session_id, limit)
+
+    def history_for_turn(self, session_id: str):
+        """Read the last 20 committed pairs and their total from a single snapshot."""
+        with self._connect() as db:
+            db.execute("BEGIN")
+            rows = recent_messages(db, session_id, 40)
+            count = len(rows)
+            if count == 40:
+                count = db.execute("SELECT COUNT(*) FROM messages WHERE session_id=?", (session_id,)).fetchone()[0]
+        return rows, count // 2
 
     def messages_after(self, session_id: str, after: int, limit: int) -> list[dict]:
         with self._connect() as db:
