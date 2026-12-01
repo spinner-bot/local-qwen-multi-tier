@@ -20,19 +20,6 @@ from .workspace_api import workspace_router
 from .scheduler import Capacity, Scheduler
 
 
-class LeasedStream(StreamingResponse):
-    def __init__(self, upstream, stack):
-        super().__init__(upstream.aiter_bytes(), media_type="text/event-stream",
-                         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
-        self.stack = stack
-
-    async def __call__(self, scope, receive, send):
-        try:
-            await super().__call__(scope, receive, send)
-        finally:
-            await self.stack.aclose()
-
-
 def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_port=8129):
     accounts = accounts or Accounts()
     scheduler = Scheduler(backend or Backend(accounts.root, backend_port), idle=idle)
