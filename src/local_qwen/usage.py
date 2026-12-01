@@ -1,5 +1,10 @@
 """Backend token receipts and daily counters in one authenticated user's workspace."""
+import asyncio
+import json
 from datetime import date, timedelta
+
+
+from .sse import EventData
 
 
 def token_usage(value):
@@ -42,3 +47,40 @@ def usage_report(db, today: date, days: int):
             totals[key] += item[key]
         models.append(item)
     return {"from_date":start,"through_date":today.isoformat(),"timezone":"UTC","totals":totals,"by_model":models}
+
+def record_json_response(data, record):
+    try:
+        event = json.loads(data)
+    except (ValueError, RecursionError):
+        return
+    if isinstance(event, dict) and not event.get("error") and isinstance(event.get("choices"), list) and event["choices"]:
+        record(token_usage(event.get("usage")))
+
+
+async def observe_api_stream(upstream, record):
+    # Forward every byte. Accounting examines complete SSE events with bounded temporary storage.
+    events = EventData(max_event_bytes=1024*1024)
+    finished = failed = done = False
+    usage = None
+    async for chunk in upstream.aiter_bytes():
+        if not done:
+            for data in events.feed(chunk):
+                if data == b"[DONE]":
+                    done = True
+                    if finished and not failed:
+                        await asyncio.to_thread(record, usage)
+                    break
+                try:
+                    event = json.loads(data)
+                except (ValueError, RecursionError):
+                    continue
+                if not isinstance(event, dict):
+                    continue
+                if "error" in event:
+                    failed = True
+                choices = event.get("choices")
+                if isinstance(choices, list) and any(isinstance(c, dict) and c.get("finish_reason") for c in choices):
+                    finished = True
+                if event.get("usage") is not None:
+                    usage = token_usage(event["usage"])
+        yield chunk
