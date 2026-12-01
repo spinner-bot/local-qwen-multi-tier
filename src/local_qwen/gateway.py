@@ -2,38 +2,21 @@
 import asyncio
 import fcntl
 import uuid
+from pathlib import Path
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
-from typing import Literal
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse, Response, StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
 from .accounts import Accounts
 from .backend import Backend, Unavailable
 from .config import load_tiers
+from .protocol import Completion
 from .http_limits import RequestLimits
+from .workspace_api import workspace_router
 from .scheduler import Capacity, Scheduler
-
-
-class Message(BaseModel):
-    role: Literal["system", "user", "assistant"]
-    content: str = Field(max_length=200000)
-
-
-class Completion(BaseModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-    model: str
-    messages: list[Message] = Field(min_length=1, max_length=128)
-    stream: bool = False
-    max_tokens: int = Field(default=1024, gt=0, le=65536)
-    temperature: float = Field(default=.7, ge=0, le=2)
-    top_p: float = Field(default=1, gt=0, le=1)
-    stop: str | list[str] | None = None
-    stream_options: dict[Literal["include_usage"], bool] | None = None
-    chat_template_kwargs: dict[Literal["enable_thinking"], bool] = Field(
-        default_factory=lambda: {"enable_thinking": False})
 
 
 class LeasedStream(StreamingResponse):
@@ -127,4 +110,14 @@ def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_
         response.headers["X-Request-ID"] = uuid.uuid4().hex
         return response
 
+    app.include_router(workspace_router(accounts, identity, forward, tiers))
+    assets = Path(__file__).with_name("web")
+    app.mount("/assets", StaticFiles(directory=assets), name="assets")
+
+    @app.get("/", include_in_schema=False)
+    async def index():
+        return FileResponse(assets / "index.html", headers={
+            "Cache-Control": "no-store",
+            "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+            "Referrer-Policy": "no-referrer"})
     return app

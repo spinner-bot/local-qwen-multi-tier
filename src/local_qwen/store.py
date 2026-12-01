@@ -9,7 +9,7 @@ from typing import Iterator
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
 
 
 class ConversationStore:
@@ -43,8 +43,16 @@ class ConversationStore:
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS project_memories (
+                    project TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+                    PRIMARY KEY (project, key)
+                );
                 """
             )
+            db.execute("BEGIN IMMEDIATE")
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(sessions)")}
+            if "project" not in columns:
+                db.execute("ALTER TABLE sessions ADD COLUMN project TEXT NOT NULL DEFAULT ''")
         self.path.chmod(0o600)
 
     @contextmanager
@@ -61,13 +69,13 @@ class ConversationStore:
         finally:
             db.close()
 
-    def create_session(self, tier: str) -> str:
+    def create_session(self, tier: str, project: str = "") -> str:
         session_id = uuid.uuid4().hex[:12]
         now = _now()
         with self._connect() as db:
             db.execute(
-                "INSERT INTO sessions(id, tier, created_at, updated_at) VALUES (?, ?, ?, ?)",
-                (session_id, tier.lower(), now, now),
+                "INSERT INTO sessions(id, tier, created_at, updated_at, project) VALUES (?, ?, ?, ?, ?)",
+                (session_id, tier.lower(), now, now, project),
             )
         return session_id
 
@@ -76,13 +84,13 @@ class ConversationStore:
             row = db.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
         return dict(row) if row else None
 
-    def list_sessions(self, limit: int = 20) -> list[dict]:
+    def list_sessions(self, limit: int = 20, offset: int = 0) -> list[dict]:
         with self._connect() as db:
             rows = db.execute(
                 """SELECT s.*, COUNT(m.id) AS message_count
                    FROM sessions s LEFT JOIN messages m ON m.session_id = s.id
-                   GROUP BY s.id ORDER BY s.updated_at DESC LIMIT ?""",
-                (limit,),
+                   GROUP BY s.id ORDER BY s.updated_at DESC, s.rowid DESC LIMIT ? OFFSET ?""",
+                (limit, offset),
             ).fetchall()
         return [dict(row) for row in rows]
 
@@ -116,29 +124,52 @@ class ConversationStore:
             ).fetchall()
         return [{"role": row["role"], "content": row["content"]} for row in rows]
 
+    def messages_after(self, session_id: str, after: int, limit: int) -> list[dict]:
+        with self._connect() as db:
+            rows = db.execute("""SELECT id, role, content, created_at FROM messages
+                WHERE session_id=? AND id>? ORDER BY id LIMIT ?""",
+                (session_id, after, limit)).fetchall()
+        return [dict(row) for row in rows]
+
+    def delete_session(self, session_id: str) -> bool:
+        with self._connect() as db:
+            return bool(db.execute("DELETE FROM sessions WHERE id=?", (session_id,)).rowcount)
+
     def clear_history(self, session_id: str) -> None:
         with self._connect() as db:
             db.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
             db.execute("UPDATE sessions SET title = '', updated_at = ? WHERE id = ?", (_now(), session_id))
 
-    def remember(self, key: str, value: str) -> None:
+    def remember(self, key: str, value: str, project: str = "") -> None:
         key, value = key.strip(), value.strip()
         if not key or not value:
             raise ValueError("memory key and value must both be non-empty")
         now = _now()
         with self._connect() as db:
+            if project:
+                db.execute("""INSERT INTO project_memories VALUES (?,?,?)
+                    ON CONFLICT(project,key) DO UPDATE SET value=excluded.value""",
+                    (project, key, value))
+                return
             db.execute(
                 """INSERT INTO memories(key, value, created_at, updated_at) VALUES (?, ?, ?, ?)
                    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at""",
                 (key, value, now, now),
             )
 
-    def forget(self, key: str) -> bool:
+    def forget(self, key: str, project: str = "") -> bool:
         with self._connect() as db:
+            if project:
+                return bool(db.execute("DELETE FROM project_memories WHERE project=? AND key=?",
+                                       (project, key.strip())).rowcount)
             cursor = db.execute("DELETE FROM memories WHERE key = ?", (key.strip(),))
         return cursor.rowcount > 0
 
-    def memories(self) -> list[dict[str, str]]:
+    def memories(self, project: str = "") -> list[dict[str, str]]:
         with self._connect() as db:
-            rows = db.execute("SELECT key, value FROM memories ORDER BY key COLLATE NOCASE").fetchall()
+            if project:
+                rows = db.execute("SELECT key,value FROM project_memories WHERE project=? ORDER BY key",
+                                  (project,)).fetchall()
+            else:
+                rows = db.execute("SELECT key, value FROM memories ORDER BY key COLLATE NOCASE").fetchall()
         return [{"key": row["key"], "value": row["value"]} for row in rows]
