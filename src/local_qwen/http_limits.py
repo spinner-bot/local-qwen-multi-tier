@@ -13,7 +13,9 @@ class CompletionRequestID:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or scope["path"] != "/v1/chat/completions" or scope["method"] != "POST":
+        endpoint = "/v1/chat/completions"
+        paths = (endpoint, scope.get("root_path", "").rstrip("/") + endpoint)
+        if scope["type"] != "http" or scope["method"] != "POST" or scope["path"] not in paths:
             await self.app(scope, receive, send)
             return
         request_id = uuid.uuid4().hex
