@@ -37,7 +37,7 @@ class HistoryContext(ArchiveObject):
 class ArchiveMessage(ArchiveObject):
     id: Annotated[int, Field(ge=1, le=2**63-1)]
     role: Literal["user","assistant"]
-    content: Annotated[str, Field(min_length=1, max_length=200000)]
+    content: str
     created_at: Timestamp
     origin_tier: TierName | None = None
     finish_reason: Literal["length"] | None = None
