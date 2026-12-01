@@ -489,6 +489,8 @@ def main():
     export = sub.add_parser("export", help="下载单个会话全部已保存的消息")
     export.add_argument("session")
     export.add_argument("--output", type=Path, help="另存为新文件，省略时写到标准输出")
+    memories_file = sub.add_parser("export-memories", help="下载个人和全部项目的显式记忆（JSON）")
+    memories_file.add_argument("--output", type=Path, help="另存为新文件，省略时写到标准输出")
     chat = sub.add_parser("chat")
     chat.add_argument("--session")
     chat.add_argument("--model")
@@ -642,6 +644,13 @@ def main():
             import_session(api, args)
         elif args.cmd == "export":
             export_session(api, args)
+        elif args.cmd == "export-memories":
+            try:
+                download_file(api, "/api/memories/export", "application/json", args.output)
+            except GatewayError as exc:
+                if exc.status == 404:
+                    raise ValueError("当前网关不支持完整记忆导出，请升级网关") from exc
+                raise
         elif args.cmd == "history":
             rows, after = [], 0
             while True:
