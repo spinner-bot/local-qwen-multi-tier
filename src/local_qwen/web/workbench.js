@@ -96,6 +96,7 @@ async function action(job) {
     state.busy = false;
     controls.forEach(item => item.disabled = false);
     updateCreateButton();
+    if (!state.token && !el("login").hidden) el("token").focus();
   }
 }
 function button(text, job) {
