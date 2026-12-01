@@ -10,6 +10,11 @@ def main():
     for name, help_text in [("issue", "创建用户并签发令牌"), ("rotate", "换发令牌"),
                             ("revoke", "撤销访问权限")]:
         commands.add_parser(name, help=help_text).add_argument("user")
+    commands.add_parser("users", help="列出用户、授权模型与并发额度")
+    access = commands.add_parser("access", help="设置用户可用模型与并发额度")
+    access.add_argument("user")
+    access.add_argument("--models", help="逗号分隔模型列表，或 all / none")
+    access.add_argument("--limit", type=int, help="1 到 32")
     serve = commands.add_parser("serve", help="启动本地管理网关")
     serve.add_argument("--port", type=int, default=8120)
     serve.add_argument("--backend-port", type=int, default=8129)
@@ -27,7 +32,15 @@ def main():
         return
     accounts = Accounts()
     try:
-        if args.command == "revoke":
+        if args.command == "users":
+            for user in accounts.list_users():
+                models = user["models"]
+                print(user["name"], "启用" if user["enabled"] else "已撤销",
+                      "all" if models is None else ",".join(models) or "none",
+                      user["concurrency"], sep="\t")
+        elif args.command == "access":
+            accounts.configure(args.user, models=args.models, limit=args.limit)
+        elif args.command == "revoke":
             if not accounts.revoke(args.user):
                 parser.exit(1, "用户没有有效令牌\n")
         else:

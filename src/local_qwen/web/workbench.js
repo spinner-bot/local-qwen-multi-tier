@@ -44,6 +44,9 @@ async function action(job) {
   finally {
     state.busy = false;
     controls.forEach(item => item.disabled = false);
+    const create = el("create").querySelector("button");
+    create.disabled = !el("model").options.length;
+    create.textContent = create.disabled ? "尚未分配模型" : "新建会话";
   }
 }
 function button(text, job) {

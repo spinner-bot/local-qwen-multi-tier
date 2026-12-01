@@ -17,7 +17,7 @@ scripts/qwen-manager serve
 
 `rotate 用户名` 换发令牌，`revoke 用户名` 撤销后续访问。管理数据默认位于 `/data/Users/zrh/run/llm/manager`，可通过 `QWEN_MANAGER_HOME` 指定。个人数据按内部用户 ID 分库保存，原有 CLI 的历史库独立保留。项目记忆限同一用户、同名项目；个人记忆用于该用户的所有会话。项目同名记忆优先。
 
-网关每次保留一个活动模型，处理中的请求结束后才切换层级。每个身份最多 4 个在途请求，全局最多 32 个。超额返回 HTTP 429，GPU 不足返回 503。可用 `--idle-seconds` 调整回收时间，`--port` 和 `--backend-port` 调整管理及后台端口。管理员可用 `LLM_GPU_POOL` 缩小空闲卡候选范围。
+网关每次保留一个活动模型，处理中的请求结束后才切换层级。每个身份默认最多 4 个在途请求，全局最多 32 个。本机管理员用 `scripts/qwen-manager users` 查看账号，用 `scripts/qwen-manager access alice --models l1,l2 --limit 2` 分配层级和额度。`--models none` 保留查阅个人数据的权限，`--models all` 开放全部层级。超额返回 HTTP 429，GPU 不足返回 503。可用 `--idle-seconds` 调整回收时间，`--port` 和 `--backend-port` 调整管理及后台端口。管理员可用 `LLM_GPU_POOL` 缩小空闲卡候选范围。
 
 远端命令行只需 Python 3，可以将 `scripts/qwen-remote` 单独复制到其他电脑。建立同一 SSH 隧道后执行以下命令；每次从终端隐藏输入令牌，也可以指定 `--token-file` 或设置 `QWEN_MANAGER_TOKEN`。
 

@@ -82,19 +82,21 @@ def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_
 
     @app.get("/api/status")
     async def status(user=Depends(identity)):
-        return {"user": user.name, **scheduler.status()}
+        return {"user": user.name, "user_limit": user.concurrency, **scheduler.status()}
 
     @app.get("/v1/models")
     async def models(user=Depends(identity)):
         return {"object": "list", "data": [{"id": t.name, "object": "model",
-                "owned_by": "local", "created": 0} for t in tiers.values()]}
+                "owned_by": "local", "created": 0} for t in tiers.values() if user.permits(t.name)]}
 
     async def forward(body, user):
         tier = tiers.get(body.model)
         if not tier:
             raise HTTPException(404, "未知模型")
+        if not user.permits(tier.name):
+            raise HTTPException(403, "账号无权使用该模型")
         async with AsyncExitStack() as stack:
-            engine = await stack.enter_async_context(scheduler.lease(user.id, tier))
+            engine = await stack.enter_async_context(scheduler.lease(user.id, tier, limit=user.concurrency))
             upstream = await stack.enter_async_context(app.state.client.stream(
                 "POST", engine.url + "/chat/completions", headers=engine.headers,
                 json=body.model_dump(exclude_none=True)))

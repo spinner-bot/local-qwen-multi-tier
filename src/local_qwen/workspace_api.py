@@ -48,9 +48,11 @@ def workspace_router(accounts, identity, forward, tiers):
         return store.list_sessions(limit, offset)
 
     @router.post("/sessions", status_code=201)
-    def create(body: NewSession, store=Depends(space)):
+    def create(body: NewSession, user=Depends(identity), store=Depends(space)):
         if body.model not in tiers:
             raise HTTPException(404, "未知模型")
+        if not user.permits(body.model):
+            raise HTTPException(403, "账号无权使用该模型")
         return store.session(store.create_session(body.model, body.project))
 
     @router.get("/sessions/{sid}")
