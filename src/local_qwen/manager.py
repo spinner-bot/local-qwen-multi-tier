@@ -10,7 +10,21 @@ def main():
     for name, help_text in [("issue", "创建用户并签发令牌"), ("rotate", "换发令牌"),
                             ("revoke", "撤销访问权限")]:
         commands.add_parser(name, help=help_text).add_argument("user")
+    serve = commands.add_parser("serve", help="启动本地管理网关")
+    serve.add_argument("--port", type=int, default=8120)
+    serve.add_argument("--backend-port", type=int, default=8129)
+    serve.add_argument("--idle-seconds", type=int, default=60)
     args = parser.parse_args()
+    if args.command == "serve":
+        import uvicorn
+        from .gateway import create_app
+        if (not 1 <= args.port <= 65535 or not 1 <= args.backend_port <= 65535
+                or args.port == args.backend_port or args.idle_seconds < 0):
+            parser.error("请指定不同的有效端口和非负空闲秒数")
+        app = create_app(idle=args.idle_seconds, backend_port=args.backend_port)
+        uvicorn.run(app, host="127.0.0.1", port=args.port, access_log=False,
+                    proxy_headers=False, limit_concurrency=128)
+        return
     accounts = Accounts()
     try:
         if args.command == "revoke":
