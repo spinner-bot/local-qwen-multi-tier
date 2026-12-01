@@ -754,6 +754,7 @@ form("delete-session", async () => {
       if (!ownsView(id, epoch)) return;
       showHistory(page);
       el("delete-change").hidden = false;
+      el("delete-change").focus();
       await reflectTitle(id, epoch, page.title);
       return;
     }
