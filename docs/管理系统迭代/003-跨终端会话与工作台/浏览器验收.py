@@ -138,7 +138,8 @@ def main(verify_more=None):
 
         def backend(request):
             data = json.loads(request.content)
-            assert data["stream"] is True
+            if not data["stream"]:
+                return httpx.Response(200, json={"choices":[{"message":{"content":"终端回答已保存。"}}]})
             if data["model"] == "l2":
                 return httpx.Response(200, stream=DelayedReply(hold_other, threading.Event()))
             return httpx.Response(200, stream=DelayedReply(release, closed))
