@@ -63,6 +63,8 @@ def main():
                     body_bytes = 0
                     for left, right in zip(original, copied, strict=True):
                         assert left.pop("id") != right.pop("id")
+                        if left["role"] == "assistant":
+                            assert right.pop("origin_tier") == "l1"
                         assert left == right
                         count += 1
                         body_bytes += len(right["content"].encode())
