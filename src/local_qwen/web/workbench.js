@@ -20,7 +20,7 @@ function logout() {
   el("workspace").hidden = el("logout").hidden = true;
   el("login").hidden = false;
   el("runtime").textContent = "";
-  el("export-menu").open = false;
+  resetExport();
   el("export-menu").hidden = true;
   modelCatalogue = null;
   el("model-details").open = false;
@@ -304,7 +304,7 @@ async function openSession(id, match=null) {
   if (detail.project) el("scope").add(new Option(detail.project,detail.project));
   el("key").value=el("value").value="";
   resetMemoryEditor();
-  el("export-menu").open=false;
+  resetExport();
   el("export-menu").hidden=el("compose").hidden=el("remove").hidden=false;
   if (window.matchMedia("(max-width:550px)").matches && el("title").getBoundingClientRect().top >= innerHeight) {
     el("title").scrollIntoView({block:"start"});
@@ -407,7 +407,7 @@ form("save",async () => {
 });
 function closeConversation(preserveDraft) {
   state.session=null; state.retry=null; state.lastMessage=0;
-  el("export-menu").open=false; el("export-menu").hidden=true;
+  resetExport(); el("export-menu").hidden=true;
   el("messages").replaceChildren();
   el("title").textContent="选择或新建会话"; el("context").textContent="";
   el("history-nav").hidden=el("remove").hidden=el("send").hidden=true;
@@ -416,24 +416,47 @@ function closeConversation(preserveDraft) {
   el("pending").textContent=el("compose").hidden ? "" : "原会话已删除，可在新会话继续这份草稿。";
   state.before=state.after=null;
 }
-async function downloadSession(format) {
-  const id = state.session.id;
+let exportController = null;
+function resetExport() {
+  if (exportController) exportController.abort();
+  exportController = null;
   el("export-menu").open = false;
-  const response = await request("/api/sessions/"+encodeURIComponent(id)+"/export?format="+format, "GET");
-  const url = URL.createObjectURL(await response.blob());
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = "qwen-"+id.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0,64)+"."+format;
+  el("export-menu").querySelector("summary").textContent = "导出会话";
+}
+async function downloadSession(format) {
+  if (!state.session || exportController) return;
+  const id = state.session.id, controller = new AbortController();
+  exportController = controller;
+  const menu = el("export-menu");
+  menu.open = false;
+  menu.querySelector("summary").textContent = "正在导出…";
   try {
-    document.body.append(link);
-    link.click();
+    const response = await request("/api/sessions/"+encodeURIComponent(id)+"/export?format="+format,
+                                   "GET", undefined, controller.signal);
+    const file = await response.blob();
+    if (controller.signal.aborted) return;
+    const url = URL.createObjectURL(file);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "qwen-"+id.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0,64)+"."+format;
+    try {
+      document.body.append(link);
+      link.click();
+    } finally {
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+  } catch (error) {
+    if (!controller.signal.aborted) notice(error.message);
   } finally {
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    if (exportController === controller) {
+      exportController = null;
+      menu.querySelector("summary").textContent = "导出会话";
+    }
   }
 }
 for (const format of ["txt","json"]) {
-  el("export-"+format).onclick = () => action(() => downloadSession(format));
+  el("export-"+format).onclick = () => downloadSession(format);
 }
 el("remove").onclick=() => action(async () => {
   if (!confirm("删除此会话和全部消息？")) return;
