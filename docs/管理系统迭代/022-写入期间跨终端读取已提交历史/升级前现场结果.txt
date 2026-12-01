@@ -1,0 +1,11 @@
+rollback list         HTTP 500  5010.17 ms
+rollback search       HTTP 500  5032.68 ms
+rollback incremental  HTTP 500  5024.62 ms
+rollback page         HTTP 500  5033.18 ms
+rollback export       HTTP 500  5026.02 ms
+rollback memory       HTTP 500  5032.17 ms
+rollback cli          HTTP 500  5115.09 ms
+rollback peer         HTTP 200  15.42 ms
+rollback health       HTTP 200  5.91 ms
+写事务收尾后历史与记忆可见性相符；另一个测试账号只能读自己的会话。
+测试网关和后台端口已释放。
