@@ -569,8 +569,10 @@ form("rename", async () => {
   }
   if (!ownsView(id, epoch)) return;
   resetRename();
-  setTimeout(() => { if (ownsView(id, epoch) && !el("rename-dialog").open) el("open-rename").focus(); }, 0);
-  await reflectTitle(id, epoch, result.title);
+  try { await reflectTitle(id, epoch, result.title); }
+  finally {
+    setTimeout(() => { if (ownsView(id, epoch) && !el("rename-dialog").open) el("open-rename").focus(); }, 0);
+  }
 });
 function resetFork() {
   forkAttempt = null;
