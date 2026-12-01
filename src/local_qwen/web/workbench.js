@@ -455,7 +455,8 @@ form("fork", async () => {
     setTimeout(() => { if (state.session?.id === branch.id) el("prompt").focus(); }, 0);
   } catch (error) {
     if (!el("fork-dialog").open) throw error;
-    el("fork-error").textContent = error.message;
+    if (error.status === 410) forkAttempt = null;
+    el("fork-error").textContent = error.status === 410 ? error.message+"。再次创建会生成一个新分支。" : error.message;
     el("fork-error").hidden = false;
   }
 });
