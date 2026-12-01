@@ -129,3 +129,71 @@ class MemoryImportTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM memory_import_receipts").fetchone()[0], 0)
             db.execute("DROP TRIGGER unavailable")
         self.assertEqual(self.post(revision=rev, key="rollback").json()["added"], 4)
+
+    def test_invalid_files_are_rejected_without_creating_workspace(self):
+        valid = archive(("", "key", "private-content"))
+        cases = [b"[]", b"{}", valid+b"null", valid[:-1], b'{"schema_version":1,',
+                 valid.replace(b'"schema_version": 1', b'"schema_version": true'),
+                 valid.replace(b'"schema_version": 1', b'"schema_version": 1.0'),
+                 valid.replace(b'"format":', b'"extra":"private-content","format":'),
+                 valid.replace(b'"format":', b'"format":"local-qwen-memories","format":'),
+                 valid.replace(b'"value":', b'"key":"duplicate","value":'),
+                 valid.replace(b'"value": "private-content"', b'"value": []'),
+                 valid.replace(b'private-content', b'\xff'),
+                 archive(("x"*81, "key","v")), archive(("", "","v")), archive(("", "x"*101,"v")),
+                 archive(("", "key"," ")), archive(("", "key","x"*2001)), archive(("", "key ","v")),
+                 archive(("p", "key","v"), ("p", "key","v"))]
+        for i,data in enumerate(cases):
+            with self.subTest(i=i):
+                res = self.post(data)
+                self.assertEqual(res.status_code, 422, res.text)
+                self.assertNotIn("private-content", res.text)
+        self.assertFalse(self.path.exists())
+        self.assertTrue(self.post(b"\xef\xbb\xbf"+archive()).json()["can_apply"])
+        for kwargs in ({"mode":"bad"}, {"mode":"apply"}, {"revision":"f"*64},
+                       {"revision":"f","key":"x"}, {"revision":"f"*64,"key":"bad key"}):
+            self.assertEqual(self.post(**kwargs).status_code, 422)
+
+    def test_limits_and_bounded_conflict_samples(self):
+        limit = 2*1024*1024
+        full = self.data.ljust(limit,b" ")
+        for body in (full, iter([self.data,full[len(self.data):]])):
+            self.assertEqual(self.post(body).status_code,200)
+        for body in (full+b" ", iter([full,b" "])):
+            self.assertEqual(self.post(body).status_code,413)
+        self.assertEqual(self.post(headers={"Content-Type":"text/plain"}).status_code,415)
+        store = self.accounts.workspace(self.owner)
+        for i in range(24):
+            store.remember("key", "当前", str(i))
+        rev = self.post(archive(*[(str(i),"key","旧") for i in range(24)])).json()
+        self.assertEqual(rev["conflicts"],24)
+        self.assertEqual(len(rev["conflict_items"]),20)
+        self.assertEqual(rev["missing"],0)
+
+    def test_authentication_before_body_disconnect_and_revocation_during_upload(self):
+        async def unread():
+            self.fail("unauthorized or oversized upload was consumed")
+        def request(headers, receive, query=b""):
+            messages = []
+            async def send(message):
+                messages.append(message)
+            scope = {"type":"http", "method":"POST", "scheme":"http", "path":ROUTE, "query_string":query,
+                     "headers":[(k.lower().encode(),v.encode()) for k,v in headers.items()]}
+            asyncio.run(self.app(scope, receive, send))
+            return next(m["status"] for m in messages if m["type"]=="http.response.start")
+        auth = {"Authorization":"Bearer "+self.device, "Content-Type":"application/json"}
+        self.assertEqual(request({},unread),401)
+        self.assertEqual(request({**auth,"Content-Length":"3000000"},unread),413)
+        self.assertEqual(request({**auth,"Content-Length":"-1"},unread),400)
+        rev = self.post().json()["revision"]
+        query = ("mode=apply&revision="+rev).encode()
+        auth["Idempotency-Key"] = "interrupted"
+        pieces = iter([{"type":"http.request","body":self.data[:18],"more_body":True},{"type":"http.disconnect"}])
+        async def interrupted():
+            return next(pieces)
+        self.assertEqual(request(auth,interrupted,query),400)
+        async def revoked():
+            self.accounts.revoke_device("本人","平板")
+            return {"type":"http.request","body":self.data}
+        self.assertEqual(request(auth,revoked,query),401)
+        self.assertFalse(self.path.exists())
