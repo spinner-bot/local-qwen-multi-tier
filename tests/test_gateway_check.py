@@ -1,4 +1,5 @@
 """Standalone diagnostics over a real gateway socket, plus malformed response checks."""
+import asyncio
 import io
 import json
 import os
@@ -30,6 +31,17 @@ REMOTE = runpy.run_path(str(CLI))
 def event(model, delta, finish=None):
     data = {"model":model, "choices":[{"index":0, "delta":delta, "finish_reason":finish}]}
     return "data: " + json.dumps(data, ensure_ascii=False) + "\r\n\r\n"
+
+
+class DelayedEnding(httpx.AsyncByteStream):
+    def __init__(self, first, rest):
+        self.first = first
+        self.rest = rest
+
+    async def __aiter__(self):
+        yield self.first.encode()
+        await asyncio.sleep(.2)
+        yield self.rest.encode()
 
 
 class Response(io.BytesIO):
@@ -115,9 +127,12 @@ class GatewayCheckSocket(unittest.TestCase):
             if body["stream"]:
                 self.assertEqual([m["role"] for m in body["messages"]], ["user", "assistant", "user"])
                 reply_text = "错误" if fail and name == "l2" else "琥珀"
-                data = (event(name, {"content":reply_text[0]}) +
-                        event(name, {"content":reply_text[1:]}, "stop") + "data: [DONE]\n\n")
-                return httpx.Response(200, text=data, headers={"Content-Type":"text/event-stream"})
+                first = event(name, {"content":reply_text[0]})
+                end = event(name, {"content":reply_text[1:]}, "stop") + "data: [DONE]\n\n"
+                headers = {"Content-Type":"text/event-stream"}
+                if name == "l1":
+                    return httpx.Response(200, stream=DelayedEnding(first, end), headers=headers)
+                return httpx.Response(200, text=first + end, headers=headers)
             return httpx.Response(200, json={"model":name, "choices":[{"message":{"content":"2"}, "finish_reason":"stop"}]})
 
         with tempfile.TemporaryDirectory() as tmp, socket.socket() as sock:
@@ -148,6 +163,8 @@ class GatewayCheckSocket(unittest.TestCase):
                     self.assertEqual(calls, [(m, stream) for m in tiers for stream in (False, True)])
                     receipts = [c["request_id"] for r in report["results"] for c in r["checks"]]
                     self.assertEqual(len(set(receipts)), 12)
+                    stream = report["results"][0]["checks"][1]
+                    self.assertGreater(stream["elapsed_ms"] - stream["first_content_ms"], 100)
                     self.assertNotIn(token, all_rows.stdout + all_rows.stderr)
                     fail = True
                     partial = check("L4", "l1", "l2", "l5", "l4")
