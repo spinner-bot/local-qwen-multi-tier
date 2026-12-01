@@ -120,12 +120,14 @@ class StreamSessions(unittest.TestCase):
                 self.assertEqual(c.post(route, headers=live, json=payload).status_code, 503)
                 mode = "window"
                 result = frames(c.post(route, headers=live, json=payload))
+                context = {"total_turns":1, "included_turns":0}
                 self.assertEqual(result, [{"type": "delta", "text": "完成"},
-                                          {"type": "done", "omitted_history_turns": 1}])
+                                          {"type": "done", "omitted_history_turns": 1, "history_context":context}])
                 self.assertTrue(all(call["stream"] for call in calls))
                 self.assertEqual([len(call["messages"]) for call in calls], [4, 4, 4, 2])
                 self.assertEqual(c.post(route, headers=key, json=payload).json(),
-                                 {"role": "assistant", "content": "完成", "omitted_history_turns": 1})
+                                 {"role": "assistant", "content": "完成", "omitted_history_turns": 1,
+                                  "history_context":context})
                 self.assertEqual(frames(c.post(route, headers=live, json=payload)), result)
                 self.assertEqual(c.post(route, headers=live, json={"content": "different"}).status_code, 409)
                 self.assertEqual(len(calls), 4)

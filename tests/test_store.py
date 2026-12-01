@@ -1,3 +1,4 @@
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -5,7 +6,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from local_qwen.store import ConversationStore
+from unittest.mock import patch
+
+from local_qwen.store import ConversationStore, recent_messages
 
 
 class ConversationStoreTests(unittest.TestCase):
@@ -39,6 +42,24 @@ class ConversationStoreTests(unittest.TestCase):
             self.store.history(session, limit=2),
             [{"role": "user", "content": "问题二"}, {"role": "assistant", "content": "回答二"}],
         )
+
+    def test_count_and_recent_pairs_share_a_snapshot_when_another_writer_commits(self):
+        sid = self.store.create_session("l1")
+        with sqlite3.connect(self.db_path) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+        for index in range(20):
+            self.store.append_turn(sid, f"q{index}", f"a{index}")
+
+        def interleave(db, session_id, limit):
+            rows = recent_messages(db, session_id, limit)
+            self.store.append_turn(sid, "q20", "a20")
+            return rows
+
+        with patch("local_qwen.store.recent_messages", interleave):
+            rows, total = self.store.history_for_turn(sid)
+        self.assertEqual((rows[0]["content"], rows[-1]["content"], total), ("q0", "a19", 20))
+        rows, total = self.store.history_for_turn(sid)
+        self.assertEqual((rows[0]["content"], rows[-1]["content"], total), ("q1", "a20", 21))
 
     def test_clear_removes_history_but_keeps_session(self):
         session = self.store.create_session("l1")

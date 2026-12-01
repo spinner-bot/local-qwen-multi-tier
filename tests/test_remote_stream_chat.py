@@ -32,6 +32,13 @@ CLI = REPO_ROOT / "scripts/qwen-remote"
 
 
 class Framing(unittest.TestCase):
+    def test_optional_history_label_tolerates_older_or_partial_metadata(self):
+        label = runpy.run_path(str(CLI))["history_label"]
+        for context in (None, {}, True, {"included_turns":True,"total_turns":4},
+                        {"included_turns":-1,"total_turns":9}, {"included_turns":3,"total_turns":3}):
+            self.assertEqual(label({"history_context":context}), "")
+        self.assertEqual(label({"history_context":{"included_turns":0,"total_turns":4}}), "带入历史 0/4 轮")
+
     def test_incomplete_invalid_and_error_events_never_emit_complete_json(self):
         consume = runpy.run_path(str(CLI))["stream_turn"]
         prefix = b'{"type":"delta","text":"draft"}\n'

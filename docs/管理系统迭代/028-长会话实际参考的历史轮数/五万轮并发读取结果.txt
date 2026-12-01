@@ -1,0 +1,3 @@
+计数查询计划 SEARCH messages USING COVERING INDEX messages_by_session (session_id=?)
+源会话 50000 轮，交错的另一会话 10000 轮，追加 48 轮。8 个并发读者共 160 次按轮逐项核对快照，均取回最新 20 轮。
+范围和最近正文读取耗时（毫秒） 中位数 13.76，P95 69.67，最大 253.26。

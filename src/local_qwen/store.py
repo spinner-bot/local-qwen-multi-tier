@@ -38,8 +38,18 @@ def session_head(path: Path, session_id: str) -> dict | None:
     return dict(row) if row else None
 
 
+def recent_messages(db, session_id, limit):
+    rows = db.execute("SELECT role, content FROM messages WHERE session_id=? ORDER BY id DESC LIMIT ?",
+                      (session_id, limit)).fetchall()
+    return [dict(row) for row in reversed(rows)]
+
+
 def public_message(row):
-    return {name: value for name, value in dict(row).items() if value is not None}
+    result = {name: value for name, value in dict(row).items() if value is not None}
+    if "history_total_turns" in result:
+        result["history_context"] = {"total_turns": result.pop("history_total_turns"),
+                                     "included_turns": result.pop("history_included_turns")}
+    return result
 
 
 class TitleChanged(ValueError):
@@ -150,8 +160,10 @@ class ConversationStore:
             )
             if not created.rowcount:
                 return None
-            db.execute("""INSERT INTO messages(session_id,role,content,created_at,finish_reason,origin_tier)
+            db.execute("""INSERT INTO messages(session_id,role,content,created_at,finish_reason,
+                                             history_total_turns,history_included_turns,origin_tier)
                           SELECT ?,m.role,m.content,m.created_at,m.finish_reason,
+                                 m.history_total_turns,m.history_included_turns,
                                  CASE WHEN m.role='assistant' THEN COALESCE(m.origin_tier,s.tier) END
                           FROM messages m JOIN sessions s ON s.id=m.session_id
                           WHERE m.session_id=? ORDER BY m.id""", (branch_id, source_id))
@@ -213,14 +225,17 @@ class ConversationStore:
 
     def receipt(self, session_id: str, request_key: str):
         with self._connect() as db:
-            row = db.execute("""SELECT r.fingerprint, r.omitted_turns, m.content, m.finish_reason FROM turn_receipts r
+            row = db.execute("""SELECT r.fingerprint, r.omitted_turns, m.content, m.finish_reason,
+                m.history_total_turns, m.history_included_turns FROM turn_receipts r
                 JOIN messages m ON m.id=r.answer_id WHERE r.session_id=? AND r.request_key=?""", (session_id, request_key)).fetchone()
         return public_message(row) if row else None
 
     def append_turn(self, session_id: str, user_text: str, assistant_text: str,
                     *, request_key: str = "", fingerprint: str = "", omitted_turns: int = 0,
-                    finish_reason: str | None = None) -> None:
+                    finish_reason: str | None = None, history_context: dict[str, int] | None = None) -> None:
         now = _now()
+        total = history_context["total_turns"] if history_context is not None else None
+        included = history_context["included_turns"] if history_context is not None else None
         with self._connect() as db:
             updated = db.execute("""UPDATE sessions
                                     SET title=CASE WHEN title='' THEN ? ELSE title END, updated_at=?
@@ -228,10 +243,11 @@ class ConversationStore:
             if not updated.rowcount:
                 raise KeyError(f"unknown conversation session {session_id}")
             db.executemany(
-                "INSERT INTO messages(session_id, role, content, created_at, finish_reason) VALUES (?, ?, ?, ?, ?)",
+                """INSERT INTO messages(session_id, role, content, created_at, finish_reason,
+                                        history_total_turns, history_included_turns) VALUES (?, ?, ?, ?, ?, ?, ?)""",
                 [
-                    (session_id, "user", user_text, now, None),
-                    (session_id, "assistant", assistant_text, now, finish_reason),
+                    (session_id, "user", user_text, now, None, None, None),
+                    (session_id, "assistant", assistant_text, now, finish_reason, total, included),
                 ],
             )
             if request_key:
@@ -240,18 +256,22 @@ class ConversationStore:
 
     def history(self, session_id: str, limit: int = 40) -> list[dict[str, str]]:
         with self._connect() as db:
-            rows = db.execute(
-                """SELECT role, content FROM (
-                       SELECT id, role, content FROM messages
-                       WHERE session_id = ? ORDER BY id DESC LIMIT ?
-                   ) ORDER BY id""",
-                (session_id, limit),
-            ).fetchall()
-        return [{"role": row["role"], "content": row["content"]} for row in rows]
+            return recent_messages(db, session_id, limit)
+
+    def history_for_turn(self, session_id: str):
+        """Read the last 20 committed pairs and their total from a single snapshot."""
+        with self._connect() as db:
+            db.execute("BEGIN")
+            rows = recent_messages(db, session_id, 40)
+            count = len(rows)
+            if count == 40:
+                count = db.execute("SELECT COUNT(*) FROM messages WHERE session_id=?", (session_id,)).fetchone()[0]
+        return rows, count // 2
 
     def messages_after(self, session_id: str, after: int, limit: int) -> list[dict]:
         with self._connect() as db:
-            rows = db.execute("""SELECT id, role, content, created_at, origin_tier, finish_reason FROM messages
+            rows = db.execute("""SELECT id, role, content, created_at, origin_tier, finish_reason,
+                                     history_total_turns, history_included_turns FROM messages
                 WHERE session_id=? AND id>? ORDER BY id LIMIT ?""",
                 (session_id, after, limit)).fetchall()
         return [public_message(row) for row in rows]
@@ -277,7 +297,8 @@ class ConversationStore:
                 predicate += f" AND id {operator} ?"
                 params.append(cursor)
             order = "ASC" if after is not None else "DESC"
-            rows = db.execute(f"SELECT id,role,content,created_at,origin_tier,finish_reason FROM messages WHERE {predicate} "
+            rows = db.execute("SELECT id,role,content,created_at,origin_tier,finish_reason,"
+                              f"history_total_turns,history_included_turns FROM messages WHERE {predicate} "
                               f"ORDER BY id {order} LIMIT ?", [*params, limit]).fetchall()
             if after is None:
                 rows.reverse()
@@ -302,8 +323,8 @@ class ConversationStore:
             if meta is None:
                 yield None
                 return
-            rows = db.execute("SELECT id, role, content, created_at, origin_tier, finish_reason FROM messages "
-                              "WHERE session_id=? ORDER BY id", (session_id,))
+            rows = db.execute("SELECT id, role, content, created_at, origin_tier, finish_reason, "
+                              "history_total_turns, history_included_turns FROM messages WHERE session_id=? ORDER BY id", (session_id,))
             yield dict(meta), map(public_message, rows)
 
     def delete_session(self, session_id: str) -> bool:

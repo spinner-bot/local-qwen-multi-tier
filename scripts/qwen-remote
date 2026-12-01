@@ -233,6 +233,15 @@ def output_limit(value):
     return number
 
 
+def history_label(row):
+    context = row.get("history_context")
+    if isinstance(context, dict):
+        included, total = context.get("included_turns"), context.get("total_turns")
+        if type(included) is int and type(total) is int and 0 <= included < total:
+            return f"带入历史 {included}/{total} 轮"
+    return ""
+
+
 def stream_turn(api, path, text, key, display, *, max_tokens=1024):
     parts = []
     try:
@@ -252,6 +261,8 @@ def stream_turn(api, path, text, key, display, *, max_tokens=1024):
                     if type(omitted) is not int or omitted < 0 or not answer.strip():
                         raise ValueError("会话提交回执无效")
                     reply = {"role":"assistant", "content":answer, "omitted_history_turns":omitted}
+                    if "history_context" in event:
+                        reply["history_context"] = event["history_context"]
                     if event.get("finish_reason") == "length":
                         reply["finish_reason"] = "length"
                     return reply
@@ -307,7 +318,10 @@ def conversation(args, api):
                 raise
             if reply.get("finish_reason") == "length":
                 print("达到输出上限，可在此会话发消息继续。", file=sys.stderr)
-            if reply.get("omitted_history_turns"):
+            scope = history_label(reply)
+            if scope:
+                print(scope, file=sys.stderr)
+            elif reply.get("omitted_history_turns"):
                 print("本次少带入的历史轮数", reply["omitted_history_turns"], file=sys.stderr)
             if args.json:
                 emit({**reply,"session":session["id"],"request_key":key},True)
@@ -521,6 +535,9 @@ def main():
                         role += " · " + row["origin_tier"].upper()
                     if row.get("finish_reason") == "length":
                         role += " · 达到输出上限"
+                    scope = history_label(row)
+                    if scope:
+                        role += " · " + scope
                     emit([[role, row["content"]]], False)
         elif args.cmd == "memories":
             rows = api.call("/api/memories?"+urlencode({"project":args.project}))

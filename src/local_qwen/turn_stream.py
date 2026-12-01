@@ -62,8 +62,13 @@ async def sse_data(upstream):
     # A partial event at EOF has no terminating blank line.
 
 
-def finish_fields(reason):
-    return {"finish_reason": "length"} if reason == "length" else {}
+def turn_metadata(omitted, reason, history_context):
+    fields = {"omitted_history_turns": omitted}
+    if reason == "length":
+        fields["finish_reason"] = reason
+    if history_context is not None:
+        fields["history_context"] = history_context
+    return fields
 
 
 async def answer_fragments(upstream):
@@ -95,7 +100,7 @@ async def answer_fragments(upstream):
     raise ValueError("missing end of stream")
 
 
-async def stream_turn(upstream, save, omitted, *, persist=asyncio.to_thread):
+async def stream_turn(upstream, save, omitted, *, history_context=None, persist=asyncio.to_thread):
     parts = []
     finish_reason = None
     try:
@@ -120,10 +125,10 @@ async def stream_turn(upstream, save, omitted, *, persist=asyncio.to_thread):
         logging.getLogger(__name__).exception("会话回答写入失败")
         yield frame("error", detail="回答保存失败，请重试此问题。")
         return
-    yield frame("done", omitted_history_turns=omitted, **finish_fields(finish_reason))
+    yield frame("done", **turn_metadata(omitted, finish_reason, history_context))
 
 
-def replay_turn(answer, omitted, finish_reason=None):
+def replay_turn(answer, omitted, finish_reason=None, history_context=None):
     return StreamingResponse(iter((frame("delta", text=answer),
-                                   frame("done", omitted_history_turns=omitted, **finish_fields(finish_reason)))),
+                                   frame("done", **turn_metadata(omitted, finish_reason, history_context)))),
                              media_type=NDJSON, headers={"Cache-Control": "no-store"})
