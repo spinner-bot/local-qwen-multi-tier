@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.responses import JSONResponse, StreamingResponse
 
 from .protocol import Completion
-from .store import ForkConflict, ForkDeleted, MemoryChanged, MemoryFull, TitleChanged, memory_revision
+from .store import ForkConflict, ForkDeleted, MemoryChanged, MemoryFull, SessionChanged, TitleChanged, memory_revision
 from .transcript import write_transcript
 from .turn_stream import NDJSON, OwnedStream, replay_turn, stream_turn, turn_metadata
 
@@ -36,6 +36,12 @@ class RenameSession(BaseModel):
     title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100,
                                            pattern=r"^[^\p{Cc}\p{Zl}\p{Zp}]+$")]
     expected_title: str
+
+
+class DeleteReview(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    title: str
+    latest_id: int = Field(ge=0, le=2**63 - 1)
 
 
 class NewSession(BaseModel):
@@ -195,6 +201,20 @@ def workspace_router(accounts, identity, open_completion, tiers):
         with claim((user.id, sid)) as persist:
             if not await persist(store.delete_session, sid):
                 raise HTTPException(404, "会话不存在")
+
+    @router.post("/sessions/{sid}/delete", status_code=204,
+                 responses={412: {"description":"会话与核对时不同"}})
+    async def remove_reviewed(sid: str, body: DeleteReview, user=Depends(identity), store=Depends(space)):
+        headers = {"Cache-Control": "private, no-store"}
+        with claim((user.id, sid)) as persist:
+            try:
+                removed = await persist(store.delete_session, sid, (body.title, body.latest_id))
+            except SessionChanged as exc:
+                return JSONResponse({"code":"session_changed", "detail":str(exc), "current":exc.head},
+                                    status_code=412, headers=headers)
+        if not removed:
+            return JSONResponse({"code":"session_not_found", "detail":"会话不存在"}, status_code=404, headers=headers)
+        return Response(status_code=204, headers=headers)
 
     @router.post("/sessions/{sid}/turns", responses={200: {"content": {NDJSON: {}}}})
     async def turn(sid: str, body: Turn, user=Depends(identity), store=Depends(space),
