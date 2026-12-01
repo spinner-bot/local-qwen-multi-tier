@@ -15,8 +15,6 @@ OBJECTS = {
         content TEXT NOT NULL,
         created_at TEXT NOT NULL
     )""",
-    "messages_by_session": """CREATE INDEX IF NOT EXISTS messages_by_session
-        ON messages(session_id, id)""",
     "memories": """CREATE TABLE IF NOT EXISTS memories (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL,
@@ -45,6 +43,12 @@ OBJECTS = {
     )""",
 }
 
+# Indexes on migrated fields must be built after their columns exist.
+INDEXES = {
+    "messages_by_session": "CREATE INDEX IF NOT EXISTS messages_by_session ON messages(session_id,id)",
+    "sessions_by_project": "CREATE INDEX IF NOT EXISTS sessions_by_project ON sessions(project,updated_at)",
+}
+
 # Older installations predate these fields. The same definitions serve detection and repair.
 ADDED_COLUMNS = {
     "sessions": {"project": "TEXT NOT NULL DEFAULT ''"},
@@ -68,7 +72,7 @@ def missing_columns(db):
 
 def ensure_workspace_schema(db):
     existing = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type IN ('table','index')")}
-    if OBJECTS.keys() <= existing and next(missing_columns(db), None) is None:
+    if (OBJECTS.keys() | INDEXES.keys()) <= existing and next(missing_columns(db), None) is None:
         return
 
     # Another process may finish the migration between detection and taking this lock.
@@ -77,3 +81,5 @@ def ensure_workspace_schema(db):
         db.execute(statement)
     for table, name, definition in list(missing_columns(db)):
         db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
+    for statement in INDEXES.values():
+        db.execute(statement)
