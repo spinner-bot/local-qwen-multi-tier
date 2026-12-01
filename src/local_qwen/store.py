@@ -257,6 +257,21 @@ class ConversationStore:
         return {**dict(session), "messages": [dict(row) for row in rows],
                 "has_older": bool(older), "has_newer": bool(newer)}
 
+    @contextmanager
+    def transcript(self, session_id: str):
+        """Iterate the selected session and its committed messages at one read snapshot."""
+        with closing(readonly(self.path)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("BEGIN")
+            meta = db.execute("SELECT id, tier, title, project, created_at, updated_at "
+                              "FROM sessions WHERE id=?", (session_id,)).fetchone()
+            if meta is None:
+                yield None
+                return
+            rows = db.execute("SELECT id, role, content, created_at FROM messages "
+                              "WHERE session_id=? ORDER BY id", (session_id,))
+            yield dict(meta), map(dict, rows)
+
     def delete_session(self, session_id: str) -> bool:
         with self._connect() as db:
             return bool(db.execute("DELETE FROM sessions WHERE id=?", (session_id,)).rowcount)
