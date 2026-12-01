@@ -106,6 +106,7 @@ class GatewayProgressTests(unittest.TestCase):
                         self.assertTrue(entered.wait(3))
                         self.assertEqual(c.get("/api/status").status_code, 401)
                         report = c.get("/api/status", headers=auth)
+                        self.assertEqual(report.headers["Cache-Control"], "private, no-store")
                         self.assertNotIn("秘密正文", report.text)
                         row, = report.json()["requests"]
                         self.assertEqual((row["state"], row["model"], row["session_id"]), ("running","l1",session))
