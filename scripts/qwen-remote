@@ -244,6 +244,13 @@ def output_limit(value):
     return number
 
 
+def usage_label(row):
+    usage = row.get("usage")
+    if isinstance(usage, dict) and all(type(usage.get(k)) is int for k in ("prompt_tokens","completion_tokens")):
+        return f"输入 {usage['prompt_tokens']} / 输出 {usage['completion_tokens']} token"
+    return ""
+
+
 def history_label(row):
     context = row.get("history_context")
     if isinstance(context, dict):
@@ -272,6 +279,8 @@ def stream_turn(api, path, text, key, display, *, max_tokens=1024):
                     if type(omitted) is not int or omitted < 0 or not answer.strip():
                         raise ValueError("会话提交回执无效")
                     reply = {"role":"assistant", "content":answer, "omitted_history_turns":omitted}
+                    if "usage" in event:
+                        reply["usage"] = event["usage"]
                     if "history_context" in event:
                         reply["history_context"] = event["history_context"]
                     if event.get("finish_reason") == "length":
@@ -329,6 +338,8 @@ def conversation(args, api):
                 raise
             if reply.get("finish_reason") == "length":
                 print("达到输出上限，可在此会话发消息继续。", file=sys.stderr)
+            if not args.json and usage_label(reply):
+                print(usage_label(reply), file=sys.stderr)
             scope = history_label(reply)
             if scope:
                 print(scope, file=sys.stderr)
@@ -444,6 +455,9 @@ def main():
     withdraw.add_argument("request_id", help="status 显示的请求编号")
     status_parser = sub.add_parser("status")
     status_parser.add_argument("--session", help="同时检查此会话的最新已提交消息编号")
+    usage = sub.add_parser("usage", help="按模型与入口查看个人推理用量")
+    usage.add_argument("--days", type=int, default=30, help="1–365 个 UTC 自然日")
+    usage.add_argument("--through", help="包含的最后一天，YYYY-MM-DD，默认今天")
     projects = sub.add_parser("projects", help="按名称列出个人工作区的项目及会话数")
     projects.add_argument("--after", help="从此项目名称之后继续，空字符串代表未分项目")
     projects.add_argument("--limit", type=int, default=100, help="每页 1–200 个项目")
@@ -555,6 +569,25 @@ def main():
                         stage = f"排队第 {row['queue_position']} 位"
                     location = row["session_id"] or "无状态推理"
                     print(f"{row['id']}  {row['model']}  {location}  {stage}  已用 {row['elapsed_seconds']} 秒")
+        elif args.cmd == "usage":
+            params = {"days":args.days}
+            if args.through is not None:
+                params["through"] = args.through
+            report = api.call("/api/usage?" + urlencode(params))
+            if args.json:
+                emit(report, True)
+            else:
+                def summary(row):
+                    counts = f"{row['reported_requests']}/{row['requests']} 次有回执"
+                    measured = row["reported_requests"]
+                    prompt = row["prompt_tokens"] if measured else "—"
+                    completion = row["completion_tokens"] if measured else "—"
+                    return f"{counts}，输入 {prompt} / 输出 {completion} token"
+                print(report["from_date"], "至", report["through_date"], "UTC")
+                print("合计", summary(report["totals"]))
+                for row in report["by_model"]:
+                    source = "工作区" if row["source"] == "workspace" else "推理 API"
+                    print(row["model"].upper(), source, summary(row))
         elif args.cmd == "projects":
             params = {"limit":args.limit}
             if args.after is not None:
@@ -626,6 +659,8 @@ def main():
                     scope = history_label(row)
                     if scope:
                         role += " · " + scope
+                    if usage_label(row):
+                        role += " · " + usage_label(row)
                     emit([[role, row["content"]]], False)
         elif args.cmd == "memories":
             rows = api.call("/api/memories?"+urlencode({"project":args.project}))

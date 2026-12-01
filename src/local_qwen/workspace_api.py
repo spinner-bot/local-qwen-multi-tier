@@ -4,6 +4,7 @@ import json
 import re
 import tempfile
 from contextlib import AsyncExitStack, ExitStack, contextmanager
+from datetime import date
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
@@ -17,6 +18,7 @@ from .store import (ForkConflict, ForkDeleted, ImportConflict, ImportDeleted, Me
                     SessionChanged, TitleChanged, memory_revision)
 from .transcript import write_transcript
 from .transcript_import import InvalidTranscript, staged_transcript
+from .usage import token_usage
 from .turn_stream import NDJSON, OwnedStream, replay_turn, stream_turn, turn_metadata
 
 
@@ -122,6 +124,12 @@ def workspace_router(accounts, identity, open_completion, tiers, *, import_max_b
         if project is not None:
             response.headers["X-Qwen-Project-Filter"] = "exact"
         return store.search_sessions(q, limit, offset, project)
+
+    @router.get("/usage")
+    def usage(response: Response, days: int = Query(30, ge=1, le=365), through: date | None = None,
+              store=Depends(space)):
+        response.headers["Cache-Control"] = "private, no-store"
+        return store.personal_usage(days, through)
 
     @router.get("/projects")
     def projects(response: Response, limit: int = Query(100, ge=1, le=200),
@@ -296,29 +304,33 @@ def workspace_router(accounts, identity, open_completion, tiers, *, import_max_b
                         raise HTTPException(409, "相同请求键已经用于其他内容")
                     reason = receipt.get("finish_reason")
                     context = receipt.get("history_context")
+                    measured = receipt.get("usage")
                     if streaming:
-                        return replay_turn(receipt["content"], receipt["omitted_turns"], reason, context)
+                        return replay_turn(receipt["content"], receipt["omitted_turns"], reason, context, measured)
                     return {"role":"assistant", "content":receipt["content"],
-                            **turn_metadata(receipt["omitted_turns"], reason, context)}
+                            **turn_metadata(receipt["omitted_turns"], reason, context, measured)}
             if persist is None:
                 raise HTTPException(409, "此会话正在写入")
             messages, total = await asyncio.to_thread(turn_messages, store, session, body.content)
             completion = Completion(model=session["tier"], messages=messages, max_tokens=body.max_tokens,
-                                    stream=streaming)
+                                    stream=streaming, stream_options={"include_usage":True} if streaming else None)
             upstream, omitted = await resources.enter_async_context(
                 open_completion(completion, user, session_id=sid))
             context = {"total_turns": total, "included_turns": (len(messages) - 2) // 2 - omitted}
 
-            def save(answer, reason):
+            def save(answer, reason, measured=None):
                 store.append_turn(sid, body.content, answer, request_key=request_key,
                                   fingerprint=fingerprint, omitted_turns=omitted, history_context=context,
-                                  finish_reason="length" if reason == "length" else None)
+                                  finish_reason="length" if reason == "length" else None,
+                                  usage_model=session["tier"], usage=measured)
 
             if streaming:
                 events = stream_turn(upstream, save, omitted, history_context=context, persist=persist)
                 return OwnedStream(events, resources.pop_all(), media_type=NDJSON)
             try:
-                choice = json.loads(await upstream.aread())["choices"][0]
+                result = json.loads(await upstream.aread())
+                choice = result["choices"][0]
+                measured = token_usage(result.get("usage"))
                 answer = choice["message"]["content"]
                 reason = choice.get("finish_reason")
                 if reason not in (None, "stop", "length"):
@@ -327,8 +339,8 @@ def workspace_router(accounts, identity, open_completion, tiers, *, import_max_b
                     raise ValueError("empty")
             except (ValueError, TypeError, KeyError, IndexError):
                 raise HTTPException(502, "模型返回了空白或无效回答")
-            await persist(save, answer, reason)
-            return {"role":"assistant","content":answer, **turn_metadata(omitted, reason, context)}
+            await persist(save, answer, reason, measured)
+            return {"role":"assistant","content":answer, **turn_metadata(omitted, reason, context, measured)}
 
     @router.get("/memories")
     def memories(project: Project = "", store=Depends(space)):

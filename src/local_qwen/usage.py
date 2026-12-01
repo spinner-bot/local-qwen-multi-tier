@@ -1,0 +1,88 @@
+"""Backend token receipts and daily counters in one authenticated user's workspace."""
+import asyncio
+import json
+from datetime import date
+
+from .sse import EventData
+
+
+def token_usage(value):
+    """Accept complete, consistent backend counters. Extra provider details are optional."""
+    if not isinstance(value, dict):
+        return None
+    keys = ("prompt_tokens","completion_tokens","total_tokens")
+    counts = [value.get(key) for key in keys]
+    if any(type(n) is not int or not 0 <= n <= 2**31-1 for n in counts):
+        return None
+    if counts[0] + counts[1] != counts[2]:
+        return None
+    return dict(zip(keys, counts))
+
+
+def record_completion(db, day, model, source, usage):
+    db.execute("""INSERT INTO daily_usage(day,model,source,requests,reported_requests,prompt_tokens,completion_tokens)
+                  VALUES(?,?,?,1,?,?,?)
+                  ON CONFLICT(day,model,source) DO UPDATE SET requests=requests+1,
+                      reported_requests=reported_requests+excluded.reported_requests,
+                      prompt_tokens=prompt_tokens+excluded.prompt_tokens,
+                      completion_tokens=completion_tokens+excluded.completion_tokens""",
+               (day,model,source,int(usage is not None),
+                usage["prompt_tokens"] if usage else 0, usage["completion_tokens"] if usage else 0))
+
+
+def usage_report(db, through: date, days: int):
+    start = date.fromordinal(max(1, through.toordinal()-days+1)).isoformat()
+    fields = ("requests","reported_requests","prompt_tokens","completion_tokens","total_tokens")
+    totals = dict.fromkeys(fields,0)
+    models = []
+    for row in db.execute("""SELECT model,source,SUM(requests) AS requests,
+                             SUM(reported_requests) AS reported_requests,SUM(prompt_tokens) AS prompt_tokens,
+                             SUM(completion_tokens) AS completion_tokens FROM daily_usage
+                             WHERE day BETWEEN ? AND ? GROUP BY model,source ORDER BY model,source""",
+                          (start,through.isoformat())):
+        item = dict(row)
+        item["total_tokens"] = item["prompt_tokens"] + item["completion_tokens"]
+        for key in fields:
+            totals[key] += item[key]
+        models.append(item)
+    return {"from_date":start,"through_date":through.isoformat(),"timezone":"UTC","totals":totals,"by_model":models}
+
+def record_json_response(data, record):
+    try:
+        event = json.loads(data)
+    except (ValueError, RecursionError):
+        return
+    if not isinstance(event, dict) or "error" in event:
+        return
+    choices = event.get("choices")
+    if isinstance(choices, list) and any(isinstance(c, dict) and isinstance(c.get("message"), dict) for c in choices):
+        record(token_usage(event.get("usage")))
+
+
+async def observe_api_stream(upstream, record):
+    # Forward every byte. Inspect one SSE event at a time without accumulating the response.
+    events = EventData()
+    finished = failed = done = False
+    usage = None
+    async for chunk in upstream.aiter_bytes():
+        if not done:
+            for data in events.feed(chunk):
+                if data == b"[DONE]":
+                    done = True
+                    if finished and not failed:
+                        await asyncio.to_thread(record, usage)
+                    break
+                try:
+                    event = json.loads(data)
+                except (ValueError, RecursionError):
+                    continue
+                if not isinstance(event, dict):
+                    continue
+                if "error" in event:
+                    failed = True
+                choices = event.get("choices")
+                if isinstance(choices, list) and any(isinstance(c, dict) and c.get("finish_reason") for c in choices):
+                    finished = True
+                if finished and event.get("usage") is not None:
+                    usage = token_usage(event["usage"])
+        yield chunk

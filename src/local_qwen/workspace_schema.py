@@ -37,6 +37,12 @@ OBJECTS = {
         request_key TEXT PRIMARY KEY, digest TEXT NOT NULL, tier TEXT NOT NULL,
         session_id TEXT UNIQUE REFERENCES sessions(id) ON DELETE SET NULL
     )""",
+    "daily_usage": """CREATE TABLE IF NOT EXISTS daily_usage (
+        day TEXT NOT NULL, model TEXT NOT NULL, source TEXT NOT NULL,
+        requests INTEGER NOT NULL, reported_requests INTEGER NOT NULL,
+        prompt_tokens INTEGER NOT NULL, completion_tokens INTEGER NOT NULL,
+        PRIMARY KEY(day,model,source)
+    ) WITHOUT ROWID""",
     "project_memories": """CREATE TABLE IF NOT EXISTS project_memories (
         project TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
         PRIMARY KEY (project, key)
@@ -54,6 +60,8 @@ ADDED_COLUMNS = {
     "sessions": {"project": "TEXT NOT NULL DEFAULT ''"},
     "messages": {
         "origin_tier": "TEXT",
+        "prompt_tokens": "INTEGER CHECK(prompt_tokens >= 0)",
+        "completion_tokens": "INTEGER CHECK(completion_tokens >= 0)",
         "finish_reason": "TEXT CHECK(finish_reason = 'length')",
         "history_total_turns": "INTEGER CHECK(history_total_turns >= 0)",
         "history_included_turns": "INTEGER CHECK(history_included_turns BETWEEN 0 AND history_total_turns)",
