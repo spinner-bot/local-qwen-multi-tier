@@ -407,12 +407,15 @@ def export_session(api, args):
     file_format = "json" if args.json else "txt"
     media = "application/json" if args.json else "text/plain"
     path = "/api/sessions/" + quote(args.session, safe="") + "/export?format=" + file_format
-    dest = args.output
+    download_file(api, path, media, args.output)
+
+
+def download_file(api, path, media, dest):
     if dest is not None and os.path.lexists(dest):
         raise ValueError(f"导出目标已存在：{dest}")
     with api.open(path, accept=media) as source:
         if source.status != 200 or source.headers.get_content_type() != media:
-            raise ValueError("服务器未返回所选会话文件格式")
+            raise ValueError("服务器未返回所选文件格式")
         if source.headers.get("Content-Encoding", "identity").lower() != "identity":
             raise ValueError("服务器返回了未请求的下载编码")
         length = source.headers.get("Content-Length")
@@ -426,7 +429,7 @@ def export_session(api, args):
                 output.write(block)
                 total += len(block)
             if expected is not None and total != expected:
-                raise ValueError("会话文件下载不完整")
+                raise ValueError("导出文件下载不完整")
         if dest is None:
             copy_to(sys.stdout.buffer)
             return
