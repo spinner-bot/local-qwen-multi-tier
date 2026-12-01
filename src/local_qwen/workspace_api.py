@@ -1,11 +1,13 @@
 import hashlib
 import json
+from contextlib import AsyncExitStack
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field, StringConstraints
 
 from .protocol import Completion
+from .turn_stream import NDJSON, OwnedStream, replay_turn, stream_turn
 
 
 Project = Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)]
@@ -29,7 +31,7 @@ class Memory(BaseModel):
     project: Project = ""
 
 
-def workspace_router(accounts, identity, forward, tiers):
+def workspace_router(accounts, identity, open_completion, tiers):
     router = APIRouter(prefix="/api")
     writing = set()
 
@@ -69,10 +71,12 @@ def workspace_router(accounts, identity, forward, tiers):
         if not store.delete_session(sid):
             raise HTTPException(404, "会话不存在")
 
-    @router.post("/sessions/{sid}/turns")
+    @router.post("/sessions/{sid}/turns", responses={200: {"content": {NDJSON: {}}}})
     async def turn(sid: str, body: Turn, user=Depends(identity), store=Depends(space),
+                   accept: str = Header("application/json"),
                    request_key: str = Header("", alias="Idempotency-Key", max_length=96,
                                              pattern=r"^[A-Za-z0-9._-]*$")):
+        streaming = accept.strip().lower() == NDJSON
         session = find(store, sid)
         fingerprint = hashlib.sha256(body.model_dump_json().encode()).hexdigest()
         if request_key:
@@ -80,13 +84,16 @@ def workspace_router(accounts, identity, forward, tiers):
             if receipt:
                 if receipt["fingerprint"] != fingerprint:
                     raise HTTPException(409, "相同请求键已经用于其他内容")
+                if streaming:
+                    return replay_turn(receipt["content"], receipt["omitted_turns"])
                 return {"role":"assistant", "content":receipt["content"],
                         "omitted_history_turns":receipt["omitted_turns"]}
         key = user.id, sid
         if key in writing:
             raise HTTPException(409, "此对话正在生成")
-        writing.add(key)
-        try:
+        async with AsyncExitStack() as resources:
+            writing.add(key)
+            resources.callback(writing.discard, key)
             notes = {x["key"]: x["value"] for x in store.memories()}
             if session["project"]:
                 notes.update({x["key"]: x["value"] for x in store.memories(session["project"])})
@@ -95,21 +102,26 @@ def workspace_router(accounts, identity, forward, tiers):
                 prompt += "以下是用户保存的背景资料。\n" + json.dumps(notes, ensure_ascii=False)
             messages = [{"role":"system","content":prompt}, *store.history(sid),
                         {"role":"user","content":body.content}]
-            result = await forward(Completion(model=session["tier"], messages=messages,
-                                              max_tokens=body.max_tokens), user, managed_history=True)
+            completion = Completion(model=session["tier"], messages=messages, max_tokens=body.max_tokens,
+                                    stream=streaming)
+            upstream, omitted = await resources.enter_async_context(
+                open_completion(completion, user, managed_history=True))
+
+            def save(answer):
+                store.append_turn(sid, body.content, answer, request_key=request_key,
+                                  fingerprint=fingerprint, omitted_turns=omitted)
+
+            if streaming:
+                return OwnedStream(stream_turn(upstream, save, omitted), resources.pop_all(), media_type=NDJSON)
             try:
-                answer = json.loads(result.body)["choices"][0]["message"]["content"]
+                answer = json.loads(await upstream.aread())["choices"][0]["message"]["content"]
                 if not isinstance(answer, str) or not answer.strip():
                     raise ValueError("empty")
             except (ValueError, TypeError, KeyError, IndexError):
                 raise HTTPException(502, "模型返回了空白或无效回答")
-            omitted = int(result.headers.get("X-Omitted-History-Turns", 0))
-            store.append_turn(sid, body.content, answer, request_key=request_key,
-                              fingerprint=fingerprint, omitted_turns=omitted)
+            save(answer)
             return {"role":"assistant","content":answer,
                     "omitted_history_turns":omitted}
-        finally:
-            writing.discard(key)
 
     @router.get("/memories")
     def memories(project: Project = "", store=Depends(space)):
