@@ -126,7 +126,7 @@ def verify_queue(tab, url, alice, bob, allow_load):
     print("Chromium 显示排队第 1 位和加载阶段，终端读到同一会话，另一账号看不到该会话，排队取消后立即重试成功")
 
 
-def main():
+def main(verify_more=None):
     exe = os.environ.get("CHROMIUM") or str(next(Path.home().glob(".cache/ms-playwright/chromium-*/chrome-linux64/chrome")))
     with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener:
         root = Path(tmp)
@@ -235,6 +235,8 @@ def main():
                 tab.wait("el('messages').children.length===4 && state.query==='已整理' && !state.busy")
                 tab.js("el('clear-search').click()")
                 tab.wait("state.query==='' && el('query').value==='' && el('sessions').children.length===1 && !state.busy")
+                if verify_more is not None:
+                    verify_more(tab, accounts, alice, url)
                 tab.call("Emulation.setDeviceMetricsOverride",width=390,height=844,deviceScaleFactor=1,mobile=True)
                 tab.wait("innerWidth===390 && document.documentElement.scrollWidth<=390")
                 tab.js("el('logout').click()")
