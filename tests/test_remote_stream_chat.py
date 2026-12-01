@@ -95,7 +95,10 @@ class RemoteStreamChat(unittest.TestCase):
         listener = socket.socket()
         self.addCleanup(listener.close)
         listener.bind(("127.0.0.1", 0))
-        self.cli = [CLI, "--url", f"http://127.0.0.1:{listener.getsockname()[1]}"]
+        url = f"http://127.0.0.1:{listener.getsockname()[1]}"
+        self.cli = [CLI, "--url", url]
+        self.api = httpx.Client(base_url=url, headers={"Authorization":"Bearer "+token}, trust_env=False)
+        self.addCleanup(self.api.close)
         app = create_app(accounts, FakeBackend(), transport=httpx.MockTransport(reply))
         async def wire(scope, receive, send):
             async def forward(message):
@@ -149,6 +152,7 @@ class RemoteStreamChat(unittest.TestCase):
         proc = self.start([*args, "--stream"], stdout=subprocess.PIPE)
         prefix = self.read_until(proc.stdout.fileno(), "开头".encode())
         self.assertEqual(self.store.history(self.sid), [])
+        self.assertEqual(self.api.get("/api/status").json()["active"], 1)
         proc.send_signal(signal.SIGINT)
         remaining, error = proc.communicate(timeout=5)
         self.assertEqual(proc.returncode, 130)
@@ -156,6 +160,13 @@ class RemoteStreamChat(unittest.TestCase):
         self.assertIn("--session " + self.sid, error.decode())
         key = re.search(r"--request-key ([0-9a-f]{32})", error.decode()).group(1)
         self.assertTrue(self.closed.wait(3))
+        for _ in range(100):
+            status = self.api.get("/api/status").json()
+            if not status["active"] and not status["waiting"]:
+                break
+            time.sleep(.02)
+        else:
+            self.fail("取消后在途请求未释放")
         self.assertEqual(self.store.history(self.sid), [])
         self.release.set()
         retry = [*args, "--request-key", key]
