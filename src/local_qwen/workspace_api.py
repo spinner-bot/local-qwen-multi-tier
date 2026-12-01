@@ -366,6 +366,13 @@ def workspace_router(accounts, identity, open_completion, tiers, *, import_max_b
         with store.memory_snapshot() as rows:
             return file_response("qwen-memories.json", "application/json", write_memories, rows)
 
+    @router.get("/memory-scopes")
+    def memory_scopes(response: Response, q: str = Query("", max_length=80),
+                      after: str | None = Query(None, max_length=80), limit: int = Query(50, ge=1, le=200),
+                      store=Depends(space)):
+        response.headers["Cache-Control"] = "private, no-store"
+        return store.memory_scopes(q, after, limit)
+
     @router.get("/memories")
     def memories(project: Project = "", store=Depends(space)):
         return [{**row, "revision": memory_revision(row["value"])} for row in store.memories(project)]
