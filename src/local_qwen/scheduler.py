@@ -3,10 +3,18 @@ import time
 import uuid
 from collections import Counter
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 class Capacity(RuntimeError):
+    pass
+
+
+class QueueWithdrawn(RuntimeError):
+    pass
+
+
+class AlreadyAdmitted(RuntimeError):
     pass
 
 
@@ -17,6 +25,9 @@ class InferenceRequest:
     session_id: str | None
     started: float
     state: str = "queued"
+    admission_task: asyncio.Task | None = None
+    withdrawn: bool = False
+    released: asyncio.Event = field(default_factory=asyncio.Event)
 
 
 class Scheduler:
@@ -59,6 +70,34 @@ class Scheduler:
         return {"model": self.tier, "loading": loading, "active": active,
                 "waiting": len(self.requests) - active, "idle_seconds": self.idle, "requests": own}
 
+    async def withdraw(self, user, request_id):
+        request = self.requests.get(request_id)
+        if request is None or request.user != user:
+            return False
+        if request.state != "queued":
+            raise AlreadyAdmitted(request.state)
+        if not request.withdrawn:
+            request.withdrawn = True
+            request.admission_task.cancel()
+        await request.released.wait()
+        return True
+
+    async def _admit(self, request, tier):
+        async with self.admission:
+            if self.tier != tier.name or not self.backend.alive:
+                await self.drained.wait()
+                request.state = "loading"
+                await self.backend.stop()
+                self.tier = None
+                try:
+                    await self.backend.start(tier)
+                    self.tier = tier.name
+                except BaseException:
+                    await self.backend.stop()
+                    raise
+            request.state = "running"
+            self.drained.clear()
+
     @asynccontextmanager
     async def lease(self, user, tier, *, limit=None, request_id=None, session_id=None):
         user_limit = self.per_user if limit is None else limit
@@ -68,20 +107,15 @@ class Scheduler:
         request = InferenceRequest(user, tier.name, session_id, time.monotonic())
         self.requests[request_id] = request
         try:
-            async with self.admission:
-                if self.tier != tier.name or not self.backend.alive:
-                    await self.drained.wait()
-                    request.state = "loading"
-                    await self.backend.stop()
-                    self.tier = None
-                    try:
-                        await self.backend.start(tier)
-                        self.tier = tier.name
-                    except BaseException:
-                        await self.backend.stop()
-                        raise
-                request.state = "running"
-                self.drained.clear()
+            request.admission_task = asyncio.create_task(self._admit(request, tier))
+            try:
+                await request.admission_task
+            except asyncio.CancelledError:
+                if request.withdrawn and not asyncio.current_task().cancelling():
+                    raise QueueWithdrawn("排队请求已由本账号撤回") from None
+                raise
+            finally:
+                request.admission_task = None
             yield self.backend
         finally:
             del self.requests[request_id]
@@ -89,6 +123,7 @@ class Scheduler:
                 self.last_use = asyncio.get_running_loop().time()
                 if not self.active:
                     self.drained.set()
+            request.released.set()
 
     async def reap(self):
         while True:
