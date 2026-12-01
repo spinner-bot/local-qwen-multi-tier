@@ -37,8 +37,9 @@ def verify(tab, accounts, token, url):
         if os.environ.get("QWEN_MEMORY_EXPORT_SCREENSHOT"):
             shot = tab.call("Page.captureScreenshot", format="png")
             Path(os.environ["QWEN_MEMORY_EXPORT_SCREENSHOT"]).write_bytes(base64.b64decode(shot["data"]))
-        for kind in ("keyDown", "keyUp"):
-            tab.call("Input.dispatchKeyEvent", type=kind, key="Enter", code="Enter", windowsVirtualKeyCode=13)
+        enter = dict(key="Enter", code="Enter", windowsVirtualKeyCode=13, nativeVirtualKeyCode=13)
+        tab.call("Input.dispatchKeyEvent", type="keyDown", text="\r", **enter)
+        tab.call("Input.dispatchKeyEvent", type="keyUp", **enter)
         browser_file = folder / "qwen-memories.json"
         for _ in range(180):
             if browser_file.exists() and browser_file.stat().st_size == len(expected):
