@@ -731,7 +731,8 @@ form("delete-session", async () => {
   if (!deleteReview) return;
   const {id, title, latest_id} = deleteReview, epoch = state.epoch;
   try {
-    await api("/api/sessions/"+id+"/delete","POST",{title, latest_id});
+    const response = await request("/api/sessions/"+id+"/delete","POST",{title, latest_id});
+    if (response.status !== 204) throw new Error("网关未确认删除，请重新查看会话。");
   } catch (error) {
     if (!ownsView(id, epoch)) return;
     if (error.code === "session_not_found") { await followSession(id, epoch, null); return; }
