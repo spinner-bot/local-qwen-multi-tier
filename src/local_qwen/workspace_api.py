@@ -95,7 +95,7 @@ def workspace_router(accounts, identity, forward, tiers):
             messages = [{"role":"system","content":prompt}, *store.history(sid),
                         {"role":"user","content":body.content}]
             result = await forward(Completion(model=session["tier"], messages=messages,
-                                              max_tokens=body.max_tokens), user)
+                                              max_tokens=body.max_tokens), user, managed_history=True)
             try:
                 answer = json.loads(result.body)["choices"][0]["message"]["content"]
                 if not isinstance(answer, str) or not answer.strip():
@@ -104,7 +104,8 @@ def workspace_router(accounts, identity, forward, tiers):
                 raise HTTPException(502, "模型返回了空白或无效回答")
             store.append_turn(sid, body.content, answer, request_key=request_key,
                               fingerprint=fingerprint)
-            return {"role":"assistant","content":answer}
+            return {"role":"assistant","content":answer,
+                    "omitted_history_turns":int(result.headers.get("X-Omitted-History-Turns", 0))}
         finally:
             writing.discard(key)
 
