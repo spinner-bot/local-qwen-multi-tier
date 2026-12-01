@@ -86,6 +86,16 @@ def workspace_router(accounts, identity, open_completion, tiers):
             raise HTTPException(404, "会话不存在")
         return session
 
+    def turn_messages(store, session, content):
+        notes = {x["key"]: x["value"] for x in store.memories()}
+        if session["project"]:
+            notes.update({x["key"]: x["value"] for x in store.memories(session["project"])})
+        prompt = "你是本地中文助手。"
+        if notes:
+            prompt += "以下是用户保存的背景资料。\n" + json.dumps(notes, ensure_ascii=False)
+        return [{"role":"system","content":prompt}, *store.history(session["id"]),
+                {"role":"user","content":content}]
+
     @router.get("/sessions")
     def sessions(limit: int = Query(30, ge=1, le=100), offset: int = Query(0, ge=0),
                  q: str = Query("", max_length=128), store=Depends(space)):
@@ -170,28 +180,26 @@ def workspace_router(accounts, identity, open_completion, tiers):
                    accept: str = Header("application/json"),
                    request_key: RequestKey = ""):
         streaming = accept.strip().lower() == NDJSON
-        session = find(store, sid)
-        fingerprint = hashlib.sha256(body.model_dump_json().encode()).hexdigest()
-        if request_key:
-            receipt = store.receipt(sid, request_key)
-            if receipt:
-                if receipt["fingerprint"] != fingerprint:
-                    raise HTTPException(409, "相同请求键已经用于其他内容")
-                if streaming:
-                    return replay_turn(receipt["content"], receipt["omitted_turns"])
-                return {"role":"assistant", "content":receipt["content"],
-                        "omitted_history_turns":receipt["omitted_turns"]}
         key = user.id, sid
+        fingerprint = hashlib.sha256(body.model_dump_json().encode()).hexdigest()
         async with AsyncExitStack() as resources:
-            persist = resources.enter_context(claim(key))
-            notes = {x["key"]: x["value"] for x in store.memories()}
-            if session["project"]:
-                notes.update({x["key"]: x["value"] for x in store.memories(session["project"])})
-            prompt = "你是本地中文助手。"
-            if notes:
-                prompt += "以下是用户保存的背景资料。\n" + json.dumps(notes, ensure_ascii=False)
-            messages = [{"role":"system","content":prompt}, *store.history(sid),
-                        {"role":"user","content":body.content}]
+            # Reserve before yielding so a simultaneous retry cannot pass an outdated receipt check.
+            persist = resources.enter_context(claim(key)) if key not in writing else None
+            if persist is None and not request_key:
+                raise HTTPException(409, "此会话正在写入")
+            session = await asyncio.to_thread(find, store, sid)
+            if request_key:
+                receipt = await asyncio.to_thread(store.receipt, sid, request_key)
+                if receipt:
+                    if receipt["fingerprint"] != fingerprint:
+                        raise HTTPException(409, "相同请求键已经用于其他内容")
+                    if streaming:
+                        return replay_turn(receipt["content"], receipt["omitted_turns"])
+                    return {"role":"assistant", "content":receipt["content"],
+                            "omitted_history_turns":receipt["omitted_turns"]}
+            if persist is None:
+                raise HTTPException(409, "此会话正在写入")
+            messages = await asyncio.to_thread(turn_messages, store, session, body.content)
             completion = Completion(model=session["tier"], messages=messages, max_tokens=body.max_tokens,
                                     stream=streaming)
             upstream, omitted = await resources.enter_async_context(
