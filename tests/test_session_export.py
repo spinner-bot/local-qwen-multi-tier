@@ -20,7 +20,6 @@ from starlette.requests import ClientDisconnect
 from local_qwen.accounts import Accounts
 from local_qwen.config import REPO_ROOT
 from local_qwen.gateway import create_app
-from local_qwen.store import ConversationStore
 from test_scheduler import FakeBackend
 
 
@@ -134,6 +133,15 @@ class ExportFileTests(unittest.TestCase):
             self.export(api, self.args)
         api.open.assert_not_called()
         self.assertEqual(self.target.read_bytes(), b"existing")
+
+    def test_proxy_chunked_download_without_content_length(self):
+        source = self.source(b'{"v":1}', 7)
+        del source.headers["Content-Length"]
+        source.chunked = True
+        api = Mock()
+        api.open.return_value = source
+        self.export(api, self.args)
+        self.assertEqual(self.target.read_bytes(), b'{"v":1}')
 
     def test_racing_downloads_publish_one_private_complete_file(self):
         start = threading.Barrier(2)
