@@ -70,7 +70,8 @@ def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_
         return {"status": "ok"}
 
     @app.get("/api/status")
-    async def status(user=Depends(identity)):
+    async def status(response: Response, user=Depends(identity)):
+        response.headers["Cache-Control"] = "private, no-store"
         return {"user": user.name, "user_limit": user.concurrency, **scheduler.status(user.id)}
 
     @app.get("/v1/models")
