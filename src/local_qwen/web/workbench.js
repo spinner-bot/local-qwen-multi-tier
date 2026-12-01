@@ -284,14 +284,15 @@ async function readSessions(query, offset, limit, project=state.project) {
   return rows;
 }
 async function list(append=false, query=state.query, project=state.project) {
-  const rows = await readSessions(query, append ? state.sessions.length : 0, 30, project);
+  const page = await readSessions(query, append ? state.sessions.length : 0, 31, project);
+  const rows = page.slice(0,30);
   state.project = project;
   el("project-filter").value = projectValue(project);
   if (!append) titleSearchDirty = false;
   state.query = el("query").value = query;
   state.sessions = append ? state.sessions.concat(rows) : rows;
   renderSessions();
-  el("more").hidden = rows.length < 30;
+  el("more").hidden = page.length <= 30;
   el("clear-search").hidden = !query && project === null;
   el("no-matches").hidden = (!query && project === null) || state.sessions.length > 0;
 }
