@@ -17,6 +17,7 @@ from websockets.sync.client import connect
 
 from local_qwen.accounts import Accounts
 from local_qwen.gateway import create_app
+from local_qwen.config import REPO_ROOT
 
 
 class Engine:
@@ -24,7 +25,13 @@ class Engine:
     url = "http://test/v1"
     headers = {}
 
+    def __init__(self, allow_load):
+        self.allow_load = allow_load
+
     async def start(self, tier):
+        if tier.name == "l1":
+            while not self.allow_load.is_set():
+                await asyncio.sleep(.01)
         self.alive = True
 
     async def stop(self):
@@ -83,6 +90,42 @@ class Tab:
         self.wait("!state.busy")
 
 
+def verify_queue(tab, url, alice, bob, allow_load):
+    route = "/api/sessions/" + tab.js("state.session.id")
+    env = {**os.environ, "QWEN_MANAGER_TOKEN": alice}
+    cli = [REPO_ROOT / "scripts/qwen-remote", "--url", url]
+    with httpx.Client(base_url=url, headers={"Authorization":"Bearer "+bob}, trust_env=False) as peer:
+        with peer.stream("POST", "/v1/chat/completions", json={"model":"l2", "stream":True,
+                         "messages":[{"role":"user","content":"占用另一个层级"}]}) as blocker:
+            blocker.raise_for_status()
+            for attempt in range(2):
+                tab.js("el('prompt').value='整理今天的观测记录'; el('compose').requestSubmit()")
+                tab.wait("state.busy && el('pending').textContent.includes('排队第 1 位')")
+                report = json.loads(subprocess.check_output([*cli, "--json", "status"], env=env))
+                own, = report["requests"]
+                assert own["queue_position"] == 1 and own["session_id"] == route.rsplit("/",1)[1]
+                assert "排队第 1 位" in subprocess.check_output([*cli, "status"], env=env, text=True)
+                theirs, = peer.get("/api/status").json()["requests"]
+                assert theirs["id"] == blocker.headers["X-Request-ID"] and theirs["session_id"] is None
+                if attempt == 0:
+                    if os.environ.get("QWEN_QUEUE_SCREENSHOT"):
+                        shot = tab.call("Page.captureScreenshot", format="png")
+                        Path(os.environ["QWEN_QUEUE_SCREENSHOT"]).write_bytes(base64.b64decode(shot["data"]))
+                    tab.js("el('cancel').click()")
+                    tab.wait("!state.busy && el('prompt').value === '整理今天的观测记录'")
+                    auth = {"Authorization":"Bearer "+alice}
+                    for _ in range(100):
+                        if not peer.get("/api/status", headers=auth).json()["requests"]:
+                            break
+                        time.sleep(.02)
+                    else:
+                        raise AssertionError("排队请求取消后未释放配额")
+                    assert peer.get(route, headers=auth).json()["messages"] == []
+    tab.wait("el('pending').textContent.includes('正在加载 L1')")
+    allow_load.set()
+    print("Chromium 显示排队第 1 位和加载阶段，终端读到同一会话，另一账号看不到该会话，排队取消后立即重试成功")
+
+
 def main():
     exe = os.environ.get("CHROMIUM") or str(next(Path.home().glob(".cache/ms-playwright/chromium-*/chrome-linux64/chrome")))
     with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener:
@@ -90,13 +133,17 @@ def main():
         accounts = Accounts(root / "state")
         alice, bob = accounts.issue("林"), accounts.issue("周")
         accounts.configure("林", limit=1)
-        release, closed = threading.Event(), threading.Event()
+        release, closed, allow_load = threading.Event(), threading.Event(), threading.Event()
+        hold_other = threading.Event()
 
         def backend(request):
-            assert json.loads(request.content)["stream"] is True
+            data = json.loads(request.content)
+            assert data["stream"] is True
+            if data["model"] == "l2":
+                return httpx.Response(200, stream=DelayedReply(hold_other, threading.Event()))
             return httpx.Response(200, stream=DelayedReply(release, closed))
 
-        app = create_app(accounts, Engine(), transport=httpx.MockTransport(backend))
+        app = create_app(accounts, Engine(allow_load), transport=httpx.MockTransport(backend))
         listener.bind(("127.0.0.1",0))
         url = "http://127.0.0.1:"+str(listener.getsockname()[1])
         server = uvicorn.Server(uvicorn.Config(app,log_level="error",access_log=False))
@@ -129,7 +176,7 @@ def main():
                 tab.wait("!document.getElementById('compose').hidden")
                 tab.submit("save",{"scope":"观测","key":"测站","value":"北站"})
                 tab.wait("document.getElementById('memories').textContent.includes('北站')")
-                tab.js("el('prompt').value='整理今天的观测记录'; el('compose').requestSubmit()")
+                verify_queue(tab, url, alice, bob, allow_load)
                 tab.wait("state.busy && el('messages').textContent.includes('观测记录') && el('pending').textContent==='正在回答…'")
                 assert tab.js("el('messages').lastChild.textContent === 'Qwen观测记录'")
                 key = tab.js("state.retry.key")
@@ -199,6 +246,8 @@ def main():
                 print("Chromium 正文检索、无结果提示、点击结果续聊、清除过滤和换号隔离通过")
                 print("Chromium 登录、建会话、写项目记忆、发送、刷新续聊、跨用户隔离、390px 布局全部通过（测试后端）")
         finally:
+            allow_load.set()
+            hold_other.set()
             release.set()
             browser.terminate()
             browser.wait(10)
