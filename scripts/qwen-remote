@@ -64,6 +64,10 @@ class Client:
                 detail = error.get("detail") or exc.reason
                 if error.get("code") == "title_changed" and isinstance(error.get("current_title"), str):
                     detail += "。当前标题为 " + json.dumps(error["current_title"], ensure_ascii=False)
+                if error.get("code") == "session_changed" and isinstance(error.get("current"), dict):
+                    current = error["current"]
+                    detail += "。当前标题 "+json.dumps(current.get("title"), ensure_ascii=False)
+                    detail += "，最新消息编号 "+str(current.get("latest_id"))
                 raise GatewayError(exc.code, error.get("code"), detail,
                                    exc.headers.get("X-Request-ID")) from None
 
@@ -331,6 +335,38 @@ def conversation(args, api):
             return
 
 
+def delete_session(api, args):
+    path = "/api/sessions/" + quote(args.session, safe="")
+    title, latest = args.if_title, args.if_latest
+    if (title is None) != (latest is None):
+        raise ValueError("--if-title 和 --if-latest 需要一起提供")
+    if latest is not None and not 0 <= latest <= 2**63 - 1:
+        raise ValueError("--if-latest 应为有效的非负消息编号")
+    if title is None:
+        if not sys.stdin.isatty():
+            raise ValueError("非交互删除请同时提供核对过的 --if-title 和 --if-latest")
+        page = api.call(path+"/history?limit=1")
+        last = next(iter(page["messages"]), None)
+        title, latest = page["title"], last["id"] if last else 0
+        print("将删除会话", args.session, json.dumps(title, ensure_ascii=False), file=sys.stderr)
+        if last:
+            snippet = last["content"][:120] + ("…" if len(last["content"]) > 120 else "")
+            print("最新消息", latest, json.dumps(snippet, ensure_ascii=False), file=sys.stderr)
+        else:
+            print("会话为空。", file=sys.stderr)
+        print("此操作无法撤销。输入 y 确认删除，回车取消：", end="", file=sys.stderr, flush=True)
+        if sys.stdin.readline().strip().lower() != "y":
+            emit({"id":args.session,"deleted":False} if args.json else "已取消", args.json)
+            return
+    try:
+        api.call(path+"/delete", "POST", {"title":title,"latest_id":latest})
+    except GatewayError as error:
+        if error.status in (404,405) and error.code != "session_not_found":
+            raise ValueError("网关未提供核对删除接口，请更新网关后重试") from None
+        raise
+    emit({"id":args.session,"deleted":True} if args.json else "已删除会话", args.json)
+
+
 def export_session(api, args):
     file_format = "json" if args.json else "txt"
     media = "application/json" if args.json else "text/plain"
@@ -388,6 +424,10 @@ def main():
     sessions.add_argument("--search", default="", help="通过标题、项目或正文查找会话")
     history = sub.add_parser("history")
     history.add_argument("session")
+    delete = sub.add_parser("delete", help="核对后删除自己的会话")
+    delete.add_argument("session", help="会话 ID")
+    delete.add_argument("--if-title", help="核对时的标题，未命名时传空字符串")
+    delete.add_argument("--if-latest", type=int, help="核对时的最新消息编号，空会话为 0")
     rename = sub.add_parser("rename", help="修改自己的会话标题")
     rename.add_argument("session", help="会话 ID")
     rename.add_argument("title", help="新标题，最多 100 个字符")
@@ -494,6 +534,8 @@ def main():
                     print("  ".join([row["id"], row["tier"], row["project"], row["title"]]))
                     if row.get("match_excerpt"):
                         print("    " + " ".join(row["match_excerpt"].split()))
+        elif args.cmd == "delete":
+            delete_session(api, args)
         elif args.cmd == "rename":
             expected = args.if_title
             if expected is None:
