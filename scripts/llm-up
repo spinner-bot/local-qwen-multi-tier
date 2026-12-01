@@ -10,9 +10,11 @@ die() { printf '错误: %s\n' "$*" >&2; exit 1; }
 tier="${1:-}"
 [[ -n "$tier" ]] || die "用法: llm-up <l1|l2|l3|l3q|l4|l5> [--allow-busy]"
 shift || true
+foreground=0
 ALLOW_BUSY=0
 for arg in "$@"; do
   case "$arg" in
+    --foreground) foreground=1 ;;
     --allow-busy) ALLOW_BUSY=1 ;;
     *) die "未知参数: $arg" ;;
   esac
@@ -58,34 +60,38 @@ if [[ -z "${VLLM_USE_FLASHINFER_SAMPLER:-}" ]]; then
   export VLLM_USE_FLASHINFER_SAMPLER="${USE_FLASHINFER_SAMPLER:-0}"
 fi
 
-mkdir -p "$LLM_RUN/logs"
-PIDFILE="$LLM_RUN/$tier.pid"
-LOGFILE="$LLM_RUN/logs/$tier.log"
+if (( foreground )); then
+  PORT=${QWEN_BACKEND_PORT:?后台端口缺失}
+else
+  mkdir -p "$LLM_RUN/logs"
+  PIDFILE="$LLM_RUN/$tier.pid"
+  LOGFILE="$LLM_RUN/logs/$tier.log"
 
-if [[ -f "$PIDFILE" ]] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
-  pid=$(cat "$PIDFILE")
-  if curl -sf "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
-    printf '%s 已就绪 (PID %s)\n' "$tier" "$pid"
-    exit 0
-  fi
-  printf '%s 正在启动 (PID %s)，等待健康检查\n' "$tier" "$pid"
-  for _ in $(seq 1 180); do
-    if ! kill -0 "$pid" 2>/dev/null; then
-      printf '启动失败，日志尾部：\n' >&2
-      tail -40 "$LOGFILE" >&2
-      rm -f "$PIDFILE"
-      rm -f "$LLM_RUN/$tier.gpus"
-      exit 1
-    fi
+  if [[ -f "$PIDFILE" ]] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+    pid=$(cat "$PIDFILE")
     if curl -sf "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
-      printf '%s 就绪: http://127.0.0.1:%s/v1 (PID %s)\n' "$tier" "$PORT" "$pid"
+      printf '%s 已就绪 (PID %s)\n' "$tier" "$pid"
       exit 0
     fi
-    sleep 10
-  done
-  die "等待 $tier 就绪超时，请查看 $LOGFILE"
+    printf '%s 正在启动 (PID %s)，等待健康检查\n' "$tier" "$pid"
+    for _ in $(seq 1 180); do
+      if ! kill -0 "$pid" 2>/dev/null; then
+        printf '启动失败，日志尾部：\n' >&2
+        tail -40 "$LOGFILE" >&2
+        rm -f "$PIDFILE"
+        rm -f "$LLM_RUN/$tier.gpus"
+        exit 1
+      fi
+      if curl -sf "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
+        printf '%s 就绪: http://127.0.0.1:%s/v1 (PID %s)\n' "$tier" "$PORT" "$pid"
+        exit 0
+      fi
+      sleep 10
+    done
+    die "等待 $tier 就绪超时，请查看 $LOGFILE"
+  fi
+  rm -f "$PIDFILE"
 fi
-rm -f "$PIDFILE"
 
 if ss -tln 2>/dev/null | awk '{print $4}' | grep -qE "[:.]${PORT}$"; then
   die "端口 $PORT 已被占用"
@@ -103,6 +109,10 @@ if [[ -n "$MAX_NUM_SEQS" ]]; then
   args+=(--max-num-seqs "$MAX_NUM_SEQS")
 fi
 printf '启动 %s (%s) GPUs=%s TP=%s port=%s ctx=%s util=%s\n' "$tier" "$NAME" "$GPUS" "$TP" "$PORT" "$CTX" "$UTIL"
+if (( foreground )); then
+  export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 CUDA_VISIBLE_DEVICES="$GPUS"
+  exec "$VLLM_BIN" "${args[@]}"
+fi
 printf '%s\n' "$GPUS" > "$LLM_RUN/$tier.gpus"
 if [[ -r "$LLM_API_KEY_FILE" ]]; then
   VLLM_API_KEY="$(cat "$LLM_API_KEY_FILE")" HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 CUDA_VISIBLE_DEVICES="$GPUS" \
