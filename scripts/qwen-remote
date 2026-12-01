@@ -439,7 +439,10 @@ def main():
             else:
                 requests = status.pop("requests", [])
                 session = status.pop("session", None)
+                device = status.pop("device", None)
                 emit(list(status.items()), False)
+                if device:
+                    print("当前设备", device)
                 if args.session:
                     if session is None:
                         print("会话不存在")
