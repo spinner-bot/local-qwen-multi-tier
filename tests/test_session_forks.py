@@ -45,6 +45,23 @@ class StoreForkTests(unittest.TestCase):
         self.assertEqual(st.receipt(child["id"], "turn")["fingerprint"], "new")
         self.assertIsNone(st.fork_session(self.sid, "l2", "same"))
 
+    def test_nested_forks_keep_each_assistants_original_tier_after_ancestor_deletion(self):
+        first, _ = self.store.fork_session(self.sid, "l2")
+        self.store.append_turn(first["id"], "再想想", "另一条意见")
+        second, _ = self.store.fork_session(first["id"], "l3")
+        self.store.delete_session(self.sid)
+        self.store.delete_session(first["id"])
+        self.store.append_turn(second["id"], "最后结论", "最终意见")
+        with self.store.transcript(second["id"]) as (meta, rows):
+            self.assertEqual(meta["tier"], "l3")
+            labels = [(r["role"], r.get("origin_tier")) for r in rows]
+        self.assertEqual(labels, [("user", None), ("assistant", "l1"), ("user", None),
+                                  ("assistant", "l2"), ("user", None), ("assistant", None)])
+        rows = self.store.messages_after(second["id"], 0, 10)
+        self.assertEqual(self.store.history_page(second["id"], 10)["messages"], rows)
+        self.assertEqual([r.get("origin_tier") for r in rows], [tier for _, tier in labels])
+        self.assertNotIn("origin_tier", self.store.history(second["id"])[1])
+
     def test_concurrent_same_request_creates_one_branch(self):
         with ThreadPoolExecutor(max_workers=8) as pool:
             results = list(pool.map(lambda _: self.store.fork_session(self.sid, "l2", "duplicate"), range(12)))
@@ -129,7 +146,9 @@ class ApiForkTests(unittest.TestCase):
         source = "/api/sessions/" + self.source
         self.client.post(source + "/turns", headers=self.alice, json={"content":"初稿"}).raise_for_status()
         child = self.fork().json()["id"]
-        self.assertEqual([tier for tier in self.backend.starts], ["l1"])
+        self.assertEqual(self.backend.starts, ["l1"])
+        exported = self.client.get("/api/sessions/" + child + "/export", headers=self.alice)
+        self.assertIn("[助手 · L1 · ", exported.text)
         for headers, project, value in ((self.alice, "天气", "当前天气"), (self.alice, "音乐", "别的项目"),
                                         (self.bob, "天气", "别的用户")):
             self.client.put("/api/memories", headers=headers,
