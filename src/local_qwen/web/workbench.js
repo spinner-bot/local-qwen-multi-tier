@@ -174,10 +174,13 @@ async function historyPage(id, direction="", cursor=null) {
   el("newer").hidden = el("latest").hidden = !state.after;
   el("history-nav").hidden = !state.before && !state.after;
   if (direction === "before" && first) history.scrollTop += first.getBoundingClientRect().top-top;
-  else if (direction === "after" && firstAdded) firstAdded.scrollIntoView({block:"start"});
-  else if (direction === "through" && history.querySelector("mark")) {
-    history.querySelector("mark").scrollIntoView({block:"center"});
-  } else if (direction !== "after") history.scrollTop = history.scrollHeight;
+  else if (direction === "after" || direction === "through") {
+    const target = direction === "after" ? firstAdded : history.querySelector("mark");
+    if (target) {
+      const offset = direction === "through" ? history.clientHeight / 2 : 0;
+      history.scrollTop += target.getBoundingClientRect().top-history.getBoundingClientRect().top-offset;
+    }
+  } else history.scrollTop = history.scrollHeight;
   return page;
 }
 async function openSession(id, match=null) {
@@ -191,6 +194,9 @@ async function openSession(id, match=null) {
   if (detail.project) el("scope").add(new Option(detail.project,detail.project));
   el("key").value=el("value").value="";
   el("compose").hidden=el("remove").hidden=false;
+  if (window.matchMedia("(max-width:550px)").matches && el("title").getBoundingClientRect().top >= innerHeight) {
+    el("title").scrollIntoView({block:"start"});
+  }
   renderSessions();
   await listMemories();
 }
