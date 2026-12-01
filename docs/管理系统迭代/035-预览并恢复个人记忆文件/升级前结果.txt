@@ -1,0 +1,3 @@
+新账号尝试读取合法的 v1 记忆文件，共 2 条。
+POST /api/memories/import 返回 404 ，目标账号当前记忆仍有 0 条。
+qwen-remote import-memories --help 退出码 2 。
