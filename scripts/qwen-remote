@@ -70,7 +70,8 @@ def sse_payloads(response):
     fields = []
     with io.TextIOWrapper(response, encoding="utf-8-sig", newline=None) as source:
         for line in source:
-            line = line.removesuffix("\n")
+            if line.endswith("\n"):
+                line = line[:-1]
             if not line:
                 if fields:
                     yield "\n".join(fields)
@@ -169,6 +170,43 @@ def emit(value, as_json):
         print(value)
 
 
+def check_models(args, api):
+    if bool(args.tiers) == args.all_models:
+        raise ValueError("请指定一个或多个层级，或单独使用 --all")
+    catalogue = api.call("/api/models")
+    models = {row["id"]:row for row in catalogue["data"]}
+    selected = list(models) if args.all_models else list(dict.fromkeys(t.lower() for t in args.tiers))
+    if not selected:
+        raise ValueError("账号尚未分配模型")
+    missing = [name for name in selected if name not in models]
+    if missing:
+        raise ValueError("层级未列入本账号的模型目录：" + ", ".join(missing))
+    report = {"started_at":datetime.now(timezone.utc).isoformat(timespec="seconds"),
+              "catalogue_sampled_at":catalogue["sampled_at"], "results":[]}
+    counts = {"passed":0, "failed":0, "deferred":0}
+    labels = {"passed":"通过", "failed":"失败", "deferred":"资源不足，待复验"}
+    for name in selected:
+        model = models[name]
+        checks = [check_case(api, name, False)]
+        if checks[0].get("http_status") == 200:
+            checks.append(check_case(api, name, True))
+        statuses = [item["status"] for item in checks]
+        status = "failed" if "failed" in statuses else ("deferred" if "deferred" in statuses else "passed")
+        counts[status] += 1
+        report["results"].append({"id":name, "checkpoint":model["checkpoint"], "weights":model["weights"],
+                                  "required_gpus":model["required_gpus"], "status":status, "checks":checks})
+        print(f"{name.upper()}  {labels[status]}", file=sys.stderr if args.json else sys.stdout, flush=True)
+        if not args.json:
+            for check in checks:
+                first = "" if "first_content_ms" not in check else f"  首段 {check['first_content_ms']} ms"
+                detail = check.get("detail", check.get("answer", ""))
+                print(f"  {check['case']}  {check['elapsed_ms']} ms{first}  {detail}", flush=True)
+    report["counts"] = counts
+    if args.json:
+        emit(report, True)
+    return 1 if counts["failed"] else (3 if counts["deferred"] else 0)
+
+
 def conversation(args, api):
     if args.request_key and (not args.session or args.prompt is None):
         raise ValueError("--request-key 需要 --session 和 --prompt")
@@ -211,6 +249,9 @@ def main():
     sub = p.add_subparsers(dest="cmd",required=True)
     models = sub.add_parser("models")
     models.add_argument("--details", action="store_true", help="查看权重、空闲 GPU 和已有实例")
+    check = sub.add_parser("check", help="通过网关实际运行普通与流式问答验收")
+    check.add_argument("tiers", nargs="*", help="要依次验证的层级")
+    check.add_argument("--all", dest="all_models", action="store_true", help="依次验证本账号的全部模型")
     status_parser = sub.add_parser("status")
     status_parser.add_argument("--session", help="同时检查此会话的最新已提交消息编号")
     sessions = sub.add_parser("sessions")
@@ -240,6 +281,8 @@ def main():
                 raise ValueError("请用 --token-file 或 QWEN_MANAGER_TOKEN 提供个人令牌")
             token = getpass.getpass("个人令牌：").strip()
         api = Client(args.url, token)
+        if args.cmd == "check":
+            return check_models(args, api)
         if args.cmd == "chat":
             conversation(args, api)
         elif args.cmd == "models" and args.details:
