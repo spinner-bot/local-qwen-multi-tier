@@ -36,6 +36,7 @@ def main():
     serve.add_argument("--port", type=int, default=8120)
     serve.add_argument("--backend-port", type=int, default=8129)
     serve.add_argument("--idle-seconds", type=int, default=60)
+    serve.add_argument("--import-max-mib", type=int, default=256, help="单份会话导入上限（MiB）")
     args = parser.parse_args()
     if args.command == "serve":
         import uvicorn
@@ -43,7 +44,9 @@ def main():
         if (not 1 <= args.port <= 65535 or not 1 <= args.backend_port <= 65535
                 or args.port == args.backend_port or args.idle_seconds < 0):
             parser.error("请指定不同的有效端口和非负空闲秒数")
-        app = create_app(idle=args.idle_seconds, backend_port=args.backend_port)
+        if args.import_max_mib < 1:
+            parser.error("--import-max-mib 应为正整数")
+        app = create_app(idle=args.idle_seconds, backend_port=args.backend_port, import_max_mib=args.import_max_mib)
         uvicorn.run(app, host="127.0.0.1", port=args.port, access_log=False,
                     proxy_headers=False, limit_concurrency=128)
         return
