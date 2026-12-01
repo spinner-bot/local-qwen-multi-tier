@@ -85,7 +85,7 @@ def _inspect(root, cache, name, revision, stamps):
     return result, payload
 
 
-def audit_model_dir(root: Path, *, on_shard=None) -> dict:
+def audit_model_dir(root: Path, *, on_shard=None, require_marker=True) -> dict:
     root = Path(root)
     start = time.monotonic()
     started_at = datetime.now(timezone.utc).isoformat()
@@ -94,14 +94,15 @@ def audit_model_dir(root: Path, *, on_shard=None) -> dict:
     tracked = []
     files = []
     marker = root / ".download_complete"
-    try:
-        marker_info = marker.stat()
-        if not stat.S_ISREG(marker_info.st_mode):
-            raise ValueError("下载完成标记无效")
-        marker_stamp = _stamp(marker_info)
-    except (OSError, ValueError):
-        marker_stamp = None
-        errors.append("缺少有效的 .download_complete 标记")
+    marker_stamp = None
+    if require_marker:
+        try:
+            marker_info = marker.stat()
+            if not stat.S_ISREG(marker_info.st_mode):
+                raise ValueError("下载完成标记无效")
+            marker_stamp = _stamp(marker_info)
+        except (OSError, ValueError):
+            errors.append("缺少有效的 .download_complete 标记")
 
     def check(name, revision):
         stamps = {}
