@@ -46,8 +46,8 @@ def workspace_router(accounts, identity, open_completion, tiers):
 
     @router.get("/sessions")
     def sessions(limit: int = Query(30, ge=1, le=100), offset: int = Query(0, ge=0),
-                 store=Depends(space)):
-        return store.list_sessions(limit, offset)
+                 q: str = Query("", max_length=128), store=Depends(space)):
+        return store.search_sessions(q, limit, offset)
 
     @router.post("/sessions", status_code=201)
     def create(body: NewSession, user=Depends(identity), store=Depends(space)):
