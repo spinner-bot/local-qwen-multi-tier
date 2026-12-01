@@ -60,12 +60,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("tiers", nargs="*", help="层级，如 l1 l2；省略时检查非 optional 模型")
     parser.add_argument("--deep", action="store_true", help="根据本地下载记录逐文件核验内容摘要")
     parser.add_argument("--json", action="store_true", help="输出深度核验的逐文件 JSON 报告")
+    parser.add_argument("--progress", action="store_true", help="逐分片在标准错误显示进度（交互时自动显示）")
     parser.add_argument("--all", action="store_true", help="同时检查注册表中的可选模型")
     args = parser.parse_args(argv)
     if args.all and args.tiers:
         parser.error("--all 与指定层级不能同时使用")
-    if args.json and not args.deep:
-        parser.error("--json 需要 --deep")
+    if (args.json or args.progress) and not args.deep:
+        parser.error("--json 和 --progress 仅用于 --deep")
     rows = _registry()
     selected = {name.lower() for name in args.tiers}
     if selected:
@@ -82,7 +83,11 @@ def main(argv: list[str] | None = None) -> int:
         reports = []
         for row in rows:
             tier = row["tier"].lower()
-            report = audit_model_dir(Path(row["local_path"]))
+            def progress(done, total, name):
+                print(f"{tier} [{done}/{total}] {name}", file=sys.stderr, flush=True)
+
+            report = audit_model_dir(Path(row["local_path"]),
+                                     on_shard=progress if args.progress or sys.stderr.isatty() else None)
             reports.append({"tier": tier, "model": row["model"], **report})
             output = sys.stderr if args.json else sys.stdout
             status = "OK" if report["verified"] else "FAIL"
