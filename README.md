@@ -23,6 +23,7 @@ scripts/qwen-manager serve
 
 ```bash
 scripts/qwen-remote models
+scripts/qwen-remote status
 scripts/qwen-remote chat --model l2 --project 研发
 scripts/qwen-remote sessions
 scripts/qwen-remote sessions --search '误差系数'
@@ -30,6 +31,16 @@ scripts/qwen-remote chat --session <会话ID> --prompt '继续刚才的话题'
 scripts/qwen-remote history <会话ID>
 scripts/qwen-remote remember --project 研发 术语 '本项目对该术语的说明'
 ```
+
+工作台等待首段回答时，会显示本次请求的排队序号或模型加载状态。在另一终端使用同一账号运行 `scripts/qwen-remote status` 也能查看进度。API 的 `GET /api/status` 保留全站活动数和等待数，`requests` 仅列出当前账号的在途请求。
+
+| 请求字段 | 含义 |
+|---|---|
+| `id`、`model` | 本次请求编号与层级。无状态推理的响应头 `X-Request-ID` 使用同一编号 |
+| `session_id` | 有状态会话的 ID，无状态推理为 `null` |
+| `state` | `queued` 等待调度，`loading` 正在切换或启动模型，`running` 已取得推理资源 |
+| `queue_position` | 在全站排队请求中的序号，从 1 开始。其他阶段为 `null` |
+| `elapsed_seconds` | 从网关接纳此请求开始经过的秒数 |
 
 可用 `--json` 输出机器可读结果。发送失败时，客户端输出会话 ID 和请求键；对同一会话和问题使用相同的 `--request-key` 可以取回已保存的回答。网页和远程命令行共用同一份会话记录。有状态会话正常携带最近 20 轮问答；如果模型报告超出窗口，网关会减少本次带入的较早轮次，保留显式记忆和当前问题，并告诉客户端额外省略了多少轮。历史记录仍可完整查阅。
 
