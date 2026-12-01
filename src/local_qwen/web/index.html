@@ -11,7 +11,8 @@
 <form id="search" role="search"><label for="query">查找会话</label><input id="query" type="search" maxlength="128" placeholder="标题、项目或正文"><div><button id="clear-search" type="button" hidden>清除</button><button>查找</button></div></form>
 <p id="no-matches" role="status" hidden>没有找到匹配的会话。</p>
 <nav id="sessions" aria-label="历史会话"></nav><button id="more" hidden>更多会话</button></aside>
-<main class="conversation"><div class="title"><div><small id="context"></small><h1 id="title">选择或新建会话</h1></div><button id="remove" hidden>删除会话</button></div>
+<main class="conversation"><div class="title"><div><small id="context"></small><h1 id="title">选择或新建会话</h1></div><div class="session-actions"><details id="export-menu" hidden><summary>导出会话</summary>
+<div><button type="button" id="export-txt">纯文本 (.txt)</button><button type="button" id="export-json">JSON (.json)</button></div></details><button id="remove" hidden>删除会话</button></div></div>
 <div id="history-nav" role="group" aria-label="对话记录翻页" hidden><button type="button" id="older">更早消息</button><button type="button" id="newer">较新消息</button><button type="button" id="latest">回到最新</button></div>
 <div id="messages" role="log" aria-label="对话记录"></div>
 <form id="compose" hidden><label for="prompt">消息</label><textarea id="prompt" rows="3" maxlength="24000" required></textarea><div class="actions"><span id="pending" role="status"></span><button type="button" id="cancel" hidden>停止等待</button><button id="send" class="primary">发送</button></div></form></main>
