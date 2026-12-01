@@ -319,14 +319,15 @@ function showModelDetails() {
   const row = modelCatalogue.data.find(model => model.id === el("model").value);
   if (!row) { el("model-info").textContent = "尚未分配模型"; return; }
   const weights = {ready:"权重已备齐", incomplete:"权重校验未通过", unknown:"权重状态未知"};
-  const cards = {enough:"冷启动空闲卡足够", insufficient:"冷启动同组空闲卡不足", unknown:"冷启动空闲卡待确认"};
-  const runtime = {warm:"网关已加载", loading:"网关正在加载", standby:"网关待机"};
-  const observed = new Date(modelCatalogue.sampled_at).toLocaleString();
+  const cards = {enough:"冷启动空闲卡足够", insufficient:"冷启动空闲卡不足", unknown:"冷启动空闲卡待确认"};
+  const runtime = {warm:"网关已加载", loading:"网关正在加载", standby:"此模型待机"};
+  const observed = new Date(modelCatalogue.sampled_at).toLocaleString("zh-CN", {hour12:false});
   el("model-info").textContent = [
     row.checkpoint,
-    row.format+" · 上下文 "+(row.context_tokens || "未知")+" · 同组 "+row.required_gpus+" 卡",
+    row.format+" · 上下文 "+(row.context_tokens || "未知"),
     weights[row.weights]+" · "+runtime[row.runtime],
-    cards[row.gpu_capacity]+"（"+observed+"）"
+    "同组 "+row.required_gpus+" 卡 · "+cards[row.gpu_capacity],
+    "观测于 "+observed
   ].join("\n");
 }
 async function refreshModels() {
