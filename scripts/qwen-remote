@@ -42,8 +42,8 @@ class Client:
         self.token = token
         self.opener = build_opener(NoRedirect)
 
-    def open(self, path, method="GET", body=None, request_key=None, *, memory_revision=None):
-        headers = {"Authorization":"Bearer "+self.token, "Content-Type":"application/json"}
+    def open(self, path, method="GET", body=None, request_key=None, *, memory_revision=None, accept="application/json"):
+        headers = {"Authorization":"Bearer "+self.token, "Content-Type":"application/json", "Accept":accept}
         if request_key:
             headers["Idempotency-Key"] = request_key
         if memory_revision is not None:
@@ -128,14 +128,14 @@ def check_case(api, model, stream):
     record = {"case":"stream_context" if stream else "json_arithmetic", "status":"failed"}
     start = time.perf_counter()
     try:
-        with api.open("/v1/chat/completions", "POST", body) as response:
+        expected_type = "text/event-stream" if stream else "application/json"
+        with api.open("/v1/chat/completions", "POST", body, accept=expected_type) as response:
             record["http_status"] = response.status
             if response.status != 200:
                 raise ValueError("推理接口未返回 HTTP 200")
             record["request_id"] = response.headers.get("X-Request-ID")
             if not record["request_id"]:
                 raise ValueError("缺少网关请求编号")
-            expected_type = "text/event-stream" if stream else "application/json"
             if response.headers.get_content_type() != expected_type:
                 raise ValueError("响应媒体类型不符")
             if stream:
