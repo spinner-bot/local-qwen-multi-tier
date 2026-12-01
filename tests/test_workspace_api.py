@@ -111,3 +111,6 @@ class MigrationTests(unittest.TestCase):
             self.assertEqual(store.session("original")["project"],"")
             store.append_turn("original","before","after")
             self.assertEqual(len(ConversationStore(path).history("original")),2)
+            with store.transcript("original") as (meta, messages):
+                self.assertEqual((meta["title"], meta["project"]), ("title", ""))
+                self.assertEqual([m["content"] for m in messages], ["before", "after"])
