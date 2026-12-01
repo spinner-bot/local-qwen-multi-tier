@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""A standalone client for a Qwen manager, requiring only the standard library."""
+import argparse
+import getpass
+import json
+import os
+import sys
+import uuid
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlencode, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+class Client:
+    def __init__(self, url, token):
+        url = url.rstrip("/")
+        parts = urlsplit(url)
+        if (not parts.hostname or parts.username or parts.password or parts.query or parts.fragment
+                or parts.scheme not in {"http","https"}):
+            raise ValueError("请输入有效的网关地址")
+        if parts.scheme == "http" and parts.hostname not in {"localhost","127.0.0.1","::1"}:
+            raise ValueError("远端请使用 HTTPS 或通过 SSH 隧道连接本机端口")
+        self.url = url
+        self.token = token
+        self.opener = build_opener(NoRedirect)
+
+    def call(self, path, method="GET", body=None, request_key=None):
+        headers = {"Authorization":"Bearer "+self.token, "Content-Type":"application/json"}
+        if request_key:
+            headers["Idempotency-Key"] = request_key
+        payload = None if body is None else json.dumps(body, ensure_ascii=False).encode()
+        request = Request(self.url+path, data=payload, method=method, headers=headers)
+        try:
+            with self.opener.open(request, timeout=1500) as res:
+                return None if res.status == 204 else json.load(res)
+        except HTTPError as exc:
+            try:
+                detail = json.load(exc).get("detail")
+            except (ValueError, AttributeError):
+                detail = exc.reason
+            raise ValueError(f"HTTP {exc.code}  {detail}") from None
+
+
+def emit(value, as_json):
+    if as_json:
+        print(json.dumps(value, ensure_ascii=False))
+    elif isinstance(value, list):
+        for row in value:
+            print("  ".join(str(v) for v in row))
+    else:
+        print(value)
+
+
+def conversation(args, api):
+    if args.request_key and (not args.session or args.prompt is None):
+        raise ValueError("--request-key 需要 --session 和 --prompt")
+    if args.session:
+        path = "/api/sessions/"+quote(args.session, safe="")
+        session = api.call(path+"?limit=1")
+        if ((args.model and args.model != session["tier"])
+                or (args.project and args.project != session["project"])):
+            raise ValueError("指定模型或项目与会话不匹配")
+    else:
+        session = api.call("/api/sessions", "POST", {"model":args.model or "l1","project":args.project})
+        path = "/api/sessions/"+session["id"]
+    print("会话 "+session["id"], file=sys.stderr)
+    while True:
+        text = args.prompt if args.prompt is not None else input("你> ")
+        if args.prompt is None and text.strip() == "/exit":
+            return
+        if text.strip():
+            key = args.request_key or uuid.uuid4().hex
+            try:
+                reply = api.call(path+"/turns","POST",{"content":text},key)
+            except (ValueError, OSError, KeyboardInterrupt) as exc:
+                print("重试同一问题可复用 --session "+session["id"]+" --request-key "+key, file=sys.stderr)
+                raise exc
+            if args.json:
+                emit({**reply,"session":session["id"],"request_key":key},True)
+            else:
+                print(reply["content"])
+        if args.prompt is not None:
+            return
+
+
+def main():
+    p = argparse.ArgumentParser(description="连接 Qwen 工作台并继续服务器上的会话")
+    p.add_argument("--url",default=os.getenv("QWEN_MANAGER_URL","http://127.0.0.1:8120"))
+    p.add_argument("--token-file",type=Path)
+    p.add_argument("--json", action="store_true", help="输出 JSON")
+    sub = p.add_subparsers(dest="cmd",required=True)
+    sub.add_parser("models")
+    sub.add_parser("status")
+    sessions = sub.add_parser("sessions")
+    sessions.add_argument("--offset",type=int,default=0)
+    history = sub.add_parser("history")
+    history.add_argument("session")
+    chat = sub.add_parser("chat")
+    chat.add_argument("--session")
+    chat.add_argument("--model")
+    chat.add_argument("--project",default="")
+    chat.add_argument("--prompt")
+    chat.add_argument("--request-key")
+    for cmd in ("memories","remember","forget"):
+        mem = sub.add_parser(cmd)
+        mem.add_argument("--project",default="")
+        if cmd != "memories":
+            mem.add_argument("key")
+        if cmd == "remember":
+            mem.add_argument("value")
+    args = p.parse_args()
+    try:
+        token = args.token_file.read_text().strip() if args.token_file else os.getenv("QWEN_MANAGER_TOKEN","").strip()
+        if not token:
+            if not sys.stdin.isatty():
+                raise ValueError("请用 --token-file 或 QWEN_MANAGER_TOKEN 提供个人令牌")
+            token = getpass.getpass("个人令牌：").strip()
+        api = Client(args.url, token)
+        if args.cmd == "chat":
+            conversation(args, api)
+        elif args.cmd == "models":
+            rows = api.call("/v1/models")["data"]
+            emit(rows if args.json else [[r["id"]] for r in rows],args.json)
+        elif args.cmd == "status":
+            status = api.call("/api/status")
+            emit(status if args.json else [[k,v] for k,v in status.items()],args.json)
+        elif args.cmd == "sessions":
+            rows = api.call("/api/sessions?limit=100&offset="+str(args.offset))
+            emit(rows if args.json else [[r["id"],r["tier"],r["project"],r["title"]] for r in rows],args.json)
+        elif args.cmd == "history":
+            rows, after = [], 0
+            while True:
+                page = api.call("/api/sessions/"+quote(args.session,safe="")+f"?limit=200&after={after}")
+                rows.extend(page["messages"])
+                if not page["has_more"]:
+                    break
+                after=rows[-1]["id"]
+            emit(rows if args.json else [[r["role"],r["content"]] for r in rows],args.json)
+        elif args.cmd == "memories":
+            rows = api.call("/api/memories?"+urlencode({"project":args.project}))
+            emit(rows if args.json else [[r["key"],r["value"]] for r in rows],args.json)
+        elif args.cmd == "remember":
+            result = api.call("/api/memories","PUT",{"key":args.key,"value":args.value,"project":args.project})
+            emit(result if args.json else "已保存",args.json)
+        elif args.cmd == "forget":
+            api.call("/api/memories?"+urlencode({"key":args.key,"project":args.project}),"DELETE")
+            emit({"deleted":True} if args.json else "已删除",args.json)
+    except EOFError:
+        return 0
+    except KeyboardInterrupt:
+        return 130
+    except (ValueError, OSError, URLError) as exc:
+        print(str(exc),file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
