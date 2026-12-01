@@ -8,6 +8,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import httpx
 from fastapi.testclient import TestClient
 
 from local_qwen.accounts import Accounts
@@ -29,7 +30,11 @@ class ImportTests(unittest.TestCase):
         self.store.append_turn(self.sid, "问题🙂", '原文\r\n"答"\\', request_key="old", fingerprint="only-source",
                                finish_reason="length", history_context={"total_turns":3,"included_turns":1})
         self.engine = FakeBackend()
-        self.app = create_app(self.accounts, self.engine, import_max_mib=2)
+        self.prompts = []
+        def answer(request):
+            self.prompts.append(json.loads(request.content)["messages"])
+            return httpx.Response(200, json={"choices":[{"message":{"content":"继续"}}]})
+        self.app = create_app(self.accounts, self.engine, import_max_mib=2, transport=httpx.MockTransport(answer))
         self.http = self.enterContext(TestClient(self.app, raise_server_exceptions=False))
         self.raw = self.export(self.sid, self.a).content
         self.data = json.loads(self.raw)
@@ -75,6 +80,28 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(back.status_code,201)
         self.assertEqual(self.export(back.json()["id"],self.a).json()["messages"][-1]["origin_tier"],"l1")
         self.assertFalse(self.engine.starts)
+
+    def test_historical_text_larger_than_inference_limit_roundtrips_and_can_continue(self):
+        for long_answer in ("末"*200001, "🙂"*200001, "\x00"+"a"*200000):
+            with self.subTest(bytes=len(long_answer.encode())):
+                source = self.store.create_session("l1","工作")
+                self.store.append_turn(source,"最早的问题","过去")
+                self.store.append_turn(source,"旧超长答复",long_answer)
+                self.store.append_turn(source,"最近的问题","之后的完整问答")
+                self.store.remember("甲","源账号资料",project="工作")
+                self.other.remember("乙","当前项目资料",project="工作")
+                raw = self.export(source,self.a).content
+                response = self.post(raw)
+                self.assertEqual(response.status_code,201,response.text)
+                sid = response.json()["id"]
+                self.assertEqual(self.export(sid,self.b).json()["messages"][3]["content"],long_answer)
+                answer = self.http.post("/api/sessions/"+sid+"/turns",headers=self.b,json={"content":"下一题"})
+                self.assertEqual(answer.status_code,200,answer.text)
+                self.assertEqual(answer.json()["history_context"],{"total_turns":3,"included_turns":1})
+                prompt = self.prompts[-1]
+                self.assertIn("当前项目资料",prompt[0]["content"])
+                self.assertNotIn("源账号资料",prompt[0]["content"])
+                self.assertEqual([m["content"] for m in prompt[1:]],["最近的问题","之后的完整问答","下一题"])
 
     def test_parallel_duplicate_replays_conflicts_and_deleted_receipts(self):
         def restore(_):
