@@ -1,6 +1,6 @@
 "use strict";
 const el = id => document.getElementById(id);
-const state = {token:"", session:null, sessions:[], query:"", busy:false, abort:null, timer:null, awaitingText:false, retry:null};
+const state = {token:"", session:null, sessions:[], query:"", before:null, after:null, busy:false, abort:null, timer:null, awaitingText:false, retry:null};
 let noticeTimer;
 
 function notice(message) {
@@ -13,7 +13,7 @@ function logout() {
   clearTimeout(state.timer);
   state.timer = null;
   if (state.abort) state.abort.abort();
-  Object.assign(state, {token:"", session:null, sessions:[], query:"", retry:null});
+  Object.assign(state, {token:"", session:null, sessions:[], query:"", before:null, after:null, retry:null});
   el("workspace").hidden = el("logout").hidden = true;
   el("login").hidden = false;
   el("runtime").textContent = "";
@@ -21,7 +21,7 @@ function logout() {
   for (const id of ["prompt","project","key","value","token","query"]) el(id).value = "";
   el("title").textContent = "选择或新建会话";
   el("context").textContent = "";
-  el("compose").hidden = el("remove").hidden = true;
+  el("history-nav").hidden = el("compose").hidden = el("remove").hidden = true;
   el("clear-search").hidden = el("no-matches").hidden = true;
   el("scope").replaceChildren(new Option("个人", ""));
   el("token").focus();
@@ -94,7 +94,7 @@ function pollStatus(interval) {
 }
 function renderSessions() {
   el("sessions").replaceChildren(...state.sessions.map(s => {
-    const item = button(s.title || ("新会话 · "+s.tier.toUpperCase()), () => openSession(s.id));
+    const item = button(s.title || ("新会话 · "+s.tier.toUpperCase()), () => openSession(s.id, s.match_id));
     if (s.match_excerpt && s.match_excerpt !== s.title) {
       const excerpt = document.createElement("small");
       excerpt.textContent = s.match_excerpt;
@@ -115,13 +115,22 @@ async function list(append=false, query=state.query) {
   el("clear-search").hidden = !query;
   el("no-matches").hidden = !query || state.sessions.length > 0;
 }
-function message(row) {
+function message(row, parent=el("messages"), query="") {
   const item = document.createElement("div");
   item.className = "message"+(row.role === "user" ? " mine" : "");
   const label = document.createElement("b");
   label.textContent = row.role === "user" ? "你" : "Qwen";
-  item.append(label, document.createTextNode(row.content));
-  el("messages").append(item);
+  item.append(label);
+  const fold = text => text.replace(/[A-Z]/g, ch => ch.toLowerCase());
+  const start = query ? fold(row.content).indexOf(fold(query)) : -1;
+  if (start >= 0) {
+    const mark = document.createElement("mark");
+    mark.textContent = row.content.slice(start, start+query.length);
+    item.append(row.content.slice(0,start), mark, row.content.slice(start+query.length));
+  } else {
+    item.append(document.createTextNode(row.content));
+  }
+  parent.append(item);
   return item;
 }
 async function listMemories() {
@@ -143,21 +152,39 @@ async function listMemories() {
     return item;
   }));
 }
-async function openSession(id) {
-  let after=0, detail;
-  const rows=[];
-  do {
-    detail=await api("/api/sessions/"+id+"?limit=200&after="+after);
-    rows.push(...detail.messages);
-    if (detail.messages.length) after=detail.messages[detail.messages.length-1].id;
-  } while (detail.has_more);
+async function historyPage(id, direction="", cursor=null) {
+  const params = new URLSearchParams({limit:"40"});
+  if (direction) params.set(direction, cursor);
+  const page = await api("/api/sessions/"+id+"/history?"+params);
+  const rows = page.messages;
+  const history = el("messages");
+  const first = history.firstElementChild;
+  const top = first && first.getBoundingClientRect().top;
+  const fragment = document.createDocumentFragment();
+  for (const row of rows) {
+    message(row, fragment, direction === "through" && row.id === cursor ? state.query : "");
+  }
+  if (direction === "before") history.prepend(fragment);
+  else if (direction === "after") history.append(fragment);
+  else history.replaceChildren(fragment);
+  if (direction !== "after") state.before = rows.length && page.has_older ? rows[0].id : null;
+  if (direction !== "before") state.after = rows.length && page.has_newer ? rows[rows.length-1].id : null;
+  el("older").hidden = !state.before;
+  el("newer").hidden = el("latest").hidden = !state.after;
+  el("history-nav").hidden = !state.before && !state.after;
+  if (direction === "before" && first) history.scrollTop += first.getBoundingClientRect().top-top;
+  else if (direction === "through" && history.querySelector("mark")) {
+    history.querySelector("mark").scrollIntoView({block:"center"});
+  } else if (direction !== "after") history.scrollTop = history.scrollHeight;
+  return page;
+}
+async function openSession(id, match=null) {
+  const same = state.session && state.session.id === id;
+  const detail = await historyPage(id, match ? "through" : "", match);
   state.session=detail;
   el("title").textContent=detail.title || "新会话";
   el("context").textContent=[detail.tier.toUpperCase(),detail.project].filter(Boolean).join(" · ");
-  el("prompt").value="";
-  el("messages").replaceChildren();
-  rows.forEach(message);
-  el("messages").scrollTop=el("messages").scrollHeight;
+  if (!same) el("prompt").value="";
   el("scope").replaceChildren(new Option("个人",""));
   if (detail.project) el("scope").add(new Option(detail.project,detail.project));
   el("key").value=el("value").value="";
@@ -184,6 +211,9 @@ form("create",async () => {
 });
 form("search", () => list(false, el("query").value.trim()));
 el("clear-search").onclick = () => action(() => list(false, ""));
+el("older").onclick=() => action(() => historyPage(state.session.id,"before",state.before));
+el("newer").onclick=() => action(() => historyPage(state.session.id,"after",state.after));
+el("latest").onclick=() => action(() => historyPage(state.session.id));
 el("more").onclick=() => action(() => list(true));
 el("scope").onchange=() => action(async () => {
   el("key").value=el("value").value=""; await listMemories();
@@ -197,7 +227,8 @@ el("remove").onclick=() => action(async () => {
   await api("/api/sessions/"+state.session.id,"DELETE");
   state.session=null; el("messages").replaceChildren();
   el("title").textContent="选择或新建会话"; el("context").textContent="";
-  el("compose").hidden=el("remove").hidden=true;
+  el("history-nav").hidden=el("compose").hidden=el("remove").hidden=true;
+  state.before=state.after=null;
   el("scope").replaceChildren(new Option("个人",""));
   el("key").value=el("value").value="";
   await list(); await listMemories();
@@ -231,6 +262,7 @@ form("compose",async () => {
   const content=el("prompt").value.trim();
   if (!content || !state.session) return;
   const id=state.session.id;
+  if (state.after) await historyPage(id);
   state.abort=new AbortController();
   state.awaitingText=true;
   pollStatus(1000);
