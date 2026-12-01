@@ -3,8 +3,10 @@ set -euo pipefail
 
 count="${1:-}"
 allow_busy="${2:-0}"
-[[ "$count" =~ ^[1-9][0-9]*$ ]] || { printf '用法: llm-select-gpus <卡数> [--allow-busy]\n' >&2; exit 2; }
+[[ "$count" == "--inspect" || "$count" =~ ^[1-9][0-9]*$ ]] || { printf '用法: llm-select-gpus <卡数> [--allow-busy] | --inspect\n' >&2; exit 2; }
 [[ "$allow_busy" == "0" || "$allow_busy" == "--allow-busy" ]] || { printf '未知参数: %s\n' "$allow_busy" >&2; exit 2; }
+
+if [[ "$count" == "--inspect" && $# -ne 1 ]]; then exit 2; fi
 
 if [[ -n "${LLM_GPU_POOL:-}" ]]; then
   IFS=',' read -r -a candidates <<< "$LLM_GPU_POOL"
@@ -22,23 +24,32 @@ for gpu in "${candidates[@]}"; do
   [[ -z "${seen[$gpu]:-}" ]] || continue
   seen[$gpu]=1
   if [[ -e "$lock_dir/$gpu.lock" ]] && ! flock -ns "$lock_dir/$gpu.lock" true; then
+    if [[ "$count" == "--inspect" ]]; then printf '%s busy\n' "$gpu"; fi
     busy+=("GPU${gpu}:已预留")
     continue
   fi
   memory=$(nvidia-smi --id="$gpu" --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null | tr -d '[:space:]') || memory=""
-  [[ "$memory" =~ ^[0-9]+$ ]] || { printf '无法读取 GPU%s 显存状态\n' "$gpu" >&2; continue; }
+  if [[ ! "$memory" =~ ^[0-9]+$ ]]; then
+    if [[ "$count" == "--inspect" ]]; then printf '%s unknown\n' "$gpu"; fi
+    printf '无法读取 GPU%s 显存状态\n' "$gpu" >&2
+    continue
+  fi
   if ! processes=$(nvidia-smi --id="$gpu" --query-compute-apps=pid,process_name,used_memory --format=csv,noheader 2>/dev/null); then
+    if [[ "$count" == "--inspect" ]]; then printf '%s unknown\n' "$gpu"; fi
     busy+=("GPU${gpu}:进程查询失败")
     continue
   fi
   if [[ "$allow_busy" == "--allow-busy" || ( "$memory" -le 2000 && -z "$processes" ) ]]; then
+    if [[ "$count" == "--inspect" ]]; then printf '%s idle\n' "$gpu"; continue; fi
     selected+=("$gpu")
     ((${#selected[@]} >= count)) && break
   else
+    if [[ "$count" == "--inspect" ]]; then printf '%s busy\n' "$gpu"; fi
     busy+=("GPU${gpu}:${memory}MiB")
   fi
 done
 
+if [[ "$count" == "--inspect" ]]; then exit 0; fi
 if ((${#selected[@]} < count)); then
   printf '需要 %s 张空闲 GPU，仅找到 %s 张。' "$count" "${#selected[@]}" >&2
   ((${#busy[@]} == 0)) || printf ' 忙碌卡: %s' "${busy[*]}" >&2
