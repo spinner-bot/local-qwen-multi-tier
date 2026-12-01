@@ -46,8 +46,9 @@ def main():
             assert remote(api, "export", source) == original
             before = remote(api, "export", child["id"])
             def contents(transcript):
-                return [{k:v for k,v in row.items() if k != "id"} for row in transcript["messages"]]
+                return [{k:v for k,v in row.items() if k in {"role", "content", "created_at"}} for row in transcript["messages"]]
             assert contents(before) == contents(original)
+            assert [row.get("origin_tier") for row in before["messages"]] == [None, "l1"]
             assert admin["command"](env, "backup", root / "state.zip") == str(root / "state.zip")
             print("待机时创建分支并重试，源标题、项目、两条消息的角色/正文/时间逐项核对；在线备份完成。", flush=True)
 
@@ -70,6 +71,7 @@ def main():
             assert reply["content"].strip().strip("。") == "琥珀"
             final = remote(api, "export", child["id"])
             assert len(final["messages"]) == 4 and final["messages"][:2] == before["messages"]
+            assert final["session"]["tier"] == "l2" and "origin_tier" not in final["messages"][-1]
             while_idle(api)
         print("删除源会话后分支仍能续聊，从上下文取回代号。旧令牌已失效，测试网关与后台端口均已释放。")
 
