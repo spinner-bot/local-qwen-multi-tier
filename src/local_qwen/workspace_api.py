@@ -149,7 +149,7 @@ def workspace_router(accounts, identity, open_completion, tiers, *, import_max_b
         def restore(source, digest):
             with staged_transcript(source) as (meta, rows):
                 tier = model if model is not None else meta.tier
-                permit_model(tier, user)
+                permit_model(tier, identity(request))
                 return store.import_session(meta, rows, tier, digest, request_key)
 
         with tempfile.TemporaryFile() as source:
