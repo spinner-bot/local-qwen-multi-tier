@@ -40,6 +40,9 @@ scripts/qwen-remote sessions --search '误差系数'
 scripts/qwen-remote chat --session <会话ID> --prompt '继续刚才的话题'
 scripts/qwen-remote chat --stream --session <会话ID> --prompt '逐步解释结果'
 scripts/qwen-remote history <会话ID>
+read -r -p '输入已有会话 ID：' source_session
+branch=$(scripts/qwen-remote fork "$source_session" --model l2)  # 把已保存的对话交给 L2
+scripts/qwen-remote chat --session "$branch" --stream
 scripts/qwen-remote export <会话ID> --output 对话.txt
 scripts/qwen-remote --json export <会话ID> --output 对话.json
 scripts/qwen-remote remember --project 研发 术语 '本项目对该术语的说明' --if-revision absent
@@ -89,6 +92,10 @@ scripts/qwen-remote --json memories --project 研发
 未收到终止事件就断线时，保留原问题和请求键。重新发送后，服务器会返回已保存的同一回答或重新生成。生成期间，另一终端仍能查看原历史，向同一会话发言或删除会话会收到 HTTP 409。
 
 ### 导出自己的会话
+
+要从小模型切到大模型继续讨论，在已打开的会话点「分支续聊」，选择目标模型后点「创建并打开」。新分支继承全部已保存的问答、标题和项目，后续发言各自保存。原会话中正在生成的回答会在提交后进入原会话。未发送的网页草稿可以带到新分支。创建分支期间模型可保持待机，发送下一条消息时才需要显卡。
+
+终端的 `fork` 在标准输出返回新会话 ID，可直接传给 `chat --session`。连接中断后将标准错误显示的分支请求键填入 `--request-key` 重试。API 使用 `POST /api/sessions/{id}/fork`，正文为 `{"model":"l2"}`。提供 `Idempotency-Key` 时首次创建返回 201，重试取得同一分支返回 200。同一源会话的同一键用于不同目标返回 409，分支已删除则返回 410。跨账号访问源会话返回 404，对目标模型缺少授权返回 403。分支保留原消息的角色和时间，分配独立的消息 ID。网页、终端与导出文件会标注继承回答的原始模型，多次分支仍能追溯。JSON 对继承的助手消息附带 `origin_tier`，本会话新生成的回答由 `session.tier` 标识。后续提问应用目标模型的上下文窗口和当前个人、项目记忆。
 
 在网页打开目标会话，点「导出会话」选择纯文本或 JSON。下载的是开始生成文件时已经保存的全部消息，即使页面只加载了最近 40 条。导出期间可以继续输入；切换会话或退出会取消本页尚未完成的下载。终端的 `export` 命令使用相同数据，省略 `--output` 时写到标准输出，指定文件时会在完整接收后保存为新文件。
 

@@ -91,11 +91,15 @@ class WorkspaceTests(unittest.TestCase):
             snapshot = self.client.get(self.path+"/export?format=json", headers=self.a)
             self.assertEqual(snapshot.status_code, 200)
             self.assertEqual(snapshot.json()["messages"], [])
+            fork = self.client.post(self.path+"/fork", headers=self.a, json={"model":"l2"})
+            self.assertEqual(fork.status_code, 201)
+            child_path = "/api/sessions/" + fork.json()["id"]
         finally:
             self.resume.set()
             worker.join(5)
         self.assertEqual(responses[0].status_code,200)
         self.assertEqual(len(self.client.get(self.path,headers=self.a).json()["messages"]),2)
+        self.assertEqual(self.client.get(child_path, headers=self.a).json()["messages"], [])
         snapshot = self.client.get(self.path+"/export?format=json", headers=self.a).json()
         self.assertEqual([item["content"] for item in snapshot["messages"]], ["one", "answer"])
 

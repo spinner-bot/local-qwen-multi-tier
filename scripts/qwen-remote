@@ -357,6 +357,10 @@ def main():
     sessions.add_argument("--search", default="", help="通过标题、项目或正文查找会话")
     history = sub.add_parser("history")
     history.add_argument("session")
+    fork = sub.add_parser("fork", help="把已保存的会话复制到指定模型，创建独立分支")
+    fork.add_argument("session", help="源会话 ID")
+    fork.add_argument("--model", required=True, help="目标模型层级")
+    fork.add_argument("--request-key", help="重试同一次分支时使用原键")
     export = sub.add_parser("export", help="下载单个会话全部已保存的消息")
     export.add_argument("session")
     export.add_argument("--output", type=Path, help="另存为新文件，省略时写到标准输出")
@@ -444,6 +448,15 @@ def main():
                     print("  ".join([row["id"], row["tier"], row["project"], row["title"]]))
                     if row.get("match_excerpt"):
                         print("    " + " ".join(row["match_excerpt"].split()))
+        elif args.cmd == "fork":
+            key = args.request_key or uuid.uuid4().hex
+            print("分支请求键（重试时使用 --request-key） " + key, file=sys.stderr)
+            path = "/api/sessions/" + quote(args.session, safe="") + "/fork"
+            branch = api.call(path, "POST", {"model":args.model.lower()}, key)
+            if args.json:
+                emit({**branch, "request_key":key}, True)
+            else:
+                print(branch["id"])
         elif args.cmd == "export":
             export_session(api, args)
         elif args.cmd == "history":
@@ -454,7 +467,14 @@ def main():
                 if not page["has_more"]:
                     break
                 after=rows[-1]["id"]
-            emit(rows if args.json else [[r["role"],r["content"]] for r in rows],args.json)
+            if args.json:
+                emit(rows, True)
+            else:
+                for row in rows:
+                    role = row["role"]
+                    if row.get("origin_tier"):
+                        role += " · " + row["origin_tier"].upper()
+                    emit([[role, row["content"]]], False)
         elif args.cmd == "memories":
             rows = api.call("/api/memories?"+urlencode({"project":args.project}))
             emit(rows if args.json else [[r["key"],r["value"]] for r in rows],args.json)

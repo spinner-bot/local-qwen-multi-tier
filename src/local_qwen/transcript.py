@@ -21,6 +21,8 @@ def write_transcript(output, session, messages, file_format):
             f"创建时间  {session['created_at']}\n更新时间  {session['updated_at']}\n")
         for message in messages:
             who = "用户" if message["role"] == "user" else "助手"
+            if message.get("origin_tier"):
+                who += " · " + message["origin_tier"].upper()
             put(f"\n[{who} · {message['created_at']}]\n{message['content']}\n")
     else:
         raise ValueError("未知导出格式")
