@@ -1,6 +1,6 @@
 "use strict";
 const el = id => document.getElementById(id);
-const state = {token:"", session:null, sessions:[], query:"", before:null, after:null, lastMessage:0, epoch:0, busy:false, abort:null, timer:null, awaitingText:false, retry:null};
+const state = {token:"", session:null, sessions:[], query:"", project:null, before:null, after:null, lastMessage:0, epoch:0, busy:false, abort:null, timer:null, awaitingText:false, retry:null};
 let noticeTimer;
 let memoryBase = null;
 let forkAttempt = null;
@@ -8,6 +8,8 @@ let importAttempt = null;
 let renameBase = null;
 let deleteReview = null;
 let titleSearchDirty = false;
+let projectPage = [];
+let projectSequence = 0;
 let modelCatalogue = null;
 let statusSequence = 0;
 let appliedStatus = 0;
@@ -25,7 +27,7 @@ function logout(reason="") {
   clearTimeout(state.timer);
   state.timer = null;
   if (state.abort) state.abort.abort();
-  Object.assign(state, {token:"", session:null, sessions:[], query:"", before:null, after:null, lastMessage:0, retry:null});
+  Object.assign(state, {token:"", session:null, sessions:[], query:"", project:null, before:null, after:null, lastMessage:0, retry:null});
   el("workspace").hidden = el("logout").hidden = true;
   el("login").hidden = false;
   el("login-reason").textContent = reason;
@@ -34,6 +36,11 @@ function logout(reason="") {
   el("runtime").textContent = "";
   resetExport();
   resetImport();
+  projectPage = [];
+  projectSequence++;
+  el("project-filter").replaceChildren(new Option("全部项目",""));
+  el("project-filter-label").hidden = false;
+  el("more-projects").hidden = true;
   el("import-model").replaceChildren(new Option("沿用文件中的模型",""));
   resetDelete();
   resetRename();
@@ -227,20 +234,67 @@ function renderSessions() {
     return item;
   }));
 }
-function readSessions(query, offset, limit) {
+function projectValue(name) { return name === null ? "" : JSON.stringify(name); }
+function projectLabel(name) {
+  if (name === "") return "未分项目";
+  return ["全部项目","未分项目"].includes(name) ? "项目「"+name+"」" : name;
+}
+async function refreshProjects(append=false) {
+  const sequence = ++projectSequence;
+  const params = new URLSearchParams({limit:"101"});
+  if (append) params.set("after", projectPage[projectPage.length-1].project);
+  let rows;
+  try { rows = await api("/api/projects?"+params); }
+  catch (error) {
+    if (error instanceof LoginChanged) throw error;
+    if (sequence !== projectSequence) return;
+    if (error.status === 404 && state.project === null) {
+      el("project-filter-label").hidden = el("more-projects").hidden = true;
+    } else {
+      notice("项目目录未刷新，点击「查找」可重试。"+error.message);
+    }
+    return;
+  }
+  if (sequence !== projectSequence) return;
+  projectPage = (append ? projectPage : []).concat(rows.slice(0,100));
+  const select = el("project-filter");
+  const names = new Map(projectPage.map(row => [row.project, row.session_count]));
+  if (!names.has("")) names.set("", 0);
+  if (state.project !== null && !names.has(state.project)) names.set(state.project, null);
+  const option = name => {
+    const count = names.get(name);
+    return new Option(projectLabel(name)+(count === null ? "" : "（"+count+"）"), projectValue(name));
+  };
+  select.replaceChildren(new Option("全部项目",""), option(""),
+    ...Array.from(names.keys()).filter(name => name !== "").map(option));
+  select.value = projectValue(state.project);
+  el("project-filter-label").hidden = false;
+  el("more-projects").hidden = rows.length <= 100;
+}
+async function readSessions(query, offset, limit, project=state.project) {
   const params = new URLSearchParams({limit:String(limit), offset:String(offset)});
   if (query) params.set("q", query);
-  return api("/api/sessions?" + params);
+  if (project === null) return api("/api/sessions?" + params);
+  params.set("project", project);
+  const token = state.token;
+  const response = await request("/api/sessions?"+params, "GET");
+  if (response.headers.get("X-Qwen-Project-Filter") !== "exact") throw new Error("网关未确认项目筛选。");
+  const rows = await response.json();
+  if (token !== state.token) throw new LoginChanged();
+  return rows;
 }
-async function list(append=false, query=state.query) {
-  const rows = await readSessions(query, append ? state.sessions.length : 0, 30);
+async function list(append=false, query=state.query, project=state.project) {
+  const page = await readSessions(query, append ? state.sessions.length : 0, 31, project);
+  const rows = page.slice(0,30);
+  state.project = project;
+  el("project-filter").value = projectValue(project);
   if (!append) titleSearchDirty = false;
   state.query = el("query").value = query;
   state.sessions = append ? state.sessions.concat(rows) : rows;
   renderSessions();
-  el("more").hidden = rows.length < 30;
-  el("clear-search").hidden = !query;
-  el("no-matches").hidden = !query || state.sessions.length > 0;
+  el("more").hidden = page.length <= 30;
+  el("clear-search").hidden = !query && project === null;
+  el("no-matches").hidden = (!query && project === null) || state.sessions.length > 0;
 }
 function markAnswerDetails(label, row) {
   if (row.finish_reason === "length") label.textContent += " · 达到输出上限，可发消息继续";
@@ -389,8 +443,9 @@ async function followSession(id, epoch, head) {
     closeConversation(true);
     state.sessions = state.sessions.filter(row => row.id !== id);
     renderSessions();
-    el("no-matches").hidden = !state.query || state.sessions.length > 0;
+    el("no-matches").hidden = (!state.query && state.project === null) || state.sessions.length > 0;
     notice("此会话已删除。");
+    await refreshProjects();
     return;
   }
   if (state.session.title !== head.title) {
@@ -513,6 +568,7 @@ form("access",async () => {
   const models=await api("/v1/models");
   el("model").replaceChildren(...models.data.map(m => new Option(m.id.toUpperCase(),m.id)));
   syncImportModels();
+  await refreshProjects();
   await list();
   await listMemories();
   el("token").value="";
@@ -548,6 +604,7 @@ form("import-session", async () => {
     const path = "/api/sessions/import"+(model ? "?model="+encodeURIComponent(model) : "");
     const restored = await api(path, "POST", file, {"Idempotency-Key":importAttempt.key});
     if (!restored || typeof restored.id !== "string" || !restored.id) throw new Error("网关未确认导入，可重试此文件。");
+    await refreshProjects();
     await list(false, "");
     await openSession(restored.id, null, true);
     resetImport();
@@ -559,10 +616,20 @@ form("import-session", async () => {
 });
 form("create",async () => {
   const s=await api("/api/sessions","POST",{model:el("model").value,project:el("project").value.trim()});
+  await refreshProjects();
   await list(false, ""); await openSession(s.id);
 });
-form("search", () => list(false, el("query").value.trim()));
-el("clear-search").onclick = () => action(() => list(false, ""));
+el("project-filter").onchange = () => action(async () => {
+  const value = el("project-filter").value;
+  try { await list(false, el("query").value.trim(), value === "" ? null : JSON.parse(value)); }
+  finally { el("project-filter").value = projectValue(state.project); }
+});
+el("more-projects").onclick = () => action(() => refreshProjects(true));
+form("search", async () => {
+  await list(false, el("query").value.trim());
+  await refreshProjects();
+});
+el("clear-search").onclick = () => action(() => list(false, "", null));
 el("older").onclick=() => action(() => historyPage(state.session.id,"before",state.before));
 el("newer").onclick=() => action(() => historyPage(state.session.id,"after",state.after));
 el("latest").onclick=() => action(() => historyPage(state.session.id));
@@ -694,6 +761,7 @@ form("fork", async () => {
   try {
     const branch = await api("/api/sessions/"+source+"/fork", "POST", {model}, {"Idempotency-Key":forkAttempt.key});
     if (!ownsView(source, epoch)) return;
+    await refreshProjects();
     await list(false, "");
     if (!ownsView(source, epoch)) return;
     await openSession(branch.id, null, true);
@@ -808,6 +876,7 @@ form("delete-session", async () => {
   resetMemoryEditor();
   el("scope").replaceChildren(new Option("个人",""));
   el("key").value=el("value").value="";
+  await refreshProjects();
   await list(); await listMemories();
 });
 async function readAnswer(response, append) {

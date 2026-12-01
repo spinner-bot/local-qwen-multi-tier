@@ -444,7 +444,11 @@ def main():
     withdraw.add_argument("request_id", help="status 显示的请求编号")
     status_parser = sub.add_parser("status")
     status_parser.add_argument("--session", help="同时检查此会话的最新已提交消息编号")
+    projects = sub.add_parser("projects", help="按名称列出个人工作区的项目及会话数")
+    projects.add_argument("--after", help="从此项目名称之后继续，空字符串代表未分项目")
+    projects.add_argument("--limit", type=int, default=100, help="每页 1–200 个项目")
     sessions = sub.add_parser("sessions")
+    sessions.add_argument("--project", help="精确项目名称，传空字符串只查未分项目的会话")
     sessions.add_argument("--offset",type=int,default=0)
     sessions.add_argument("--search", default="", help="通过标题、项目或正文查找会话")
     history = sub.add_parser("history")
@@ -551,11 +555,22 @@ def main():
                         stage = f"排队第 {row['queue_position']} 位"
                     location = row["session_id"] or "无状态推理"
                     print(f"{row['id']}  {row['model']}  {location}  {stage}  已用 {row['elapsed_seconds']} 秒")
+        elif args.cmd == "projects":
+            params = {"limit":args.limit}
+            if args.after is not None:
+                params["after"] = args.after
+            rows = api.call("/api/projects?" + urlencode(params))
+            emit(rows if args.json else [[r["project"] or "（未分项目）", r["session_count"]] for r in rows], args.json)
         elif args.cmd == "sessions":
             params = {"limit": 100, "offset": args.offset}
             if args.search.strip():
                 params["q"] = args.search.strip()
-            rows = api.call("/api/sessions?" + urlencode(params))
+            if args.project is not None:
+                params["project"] = args.project
+            with api.open("/api/sessions?" + urlencode(params)) as response:
+                if args.project is not None and response.headers.get("X-Qwen-Project-Filter") != "exact":
+                    raise ValueError("网关未确认项目筛选，请更新网关后重试")
+                rows = json.load(response)
             if args.json:
                 emit(rows, True)
             else:

@@ -58,6 +58,9 @@ scripts/qwen-remote withdraw <请求ID>
 scripts/qwen-remote chat --model l2 --project 研发
 scripts/qwen-remote sessions
 scripts/qwen-remote sessions --search '误差系数'
+scripts/qwen-remote projects
+scripts/qwen-remote sessions --project '测站' --search '误差系数'
+scripts/qwen-remote sessions --project ''
 scripts/qwen-remote rename <会话ID> '实验复核记录'
 scripts/qwen-remote chat --session <会话ID> --prompt '继续刚才的话题'
 scripts/qwen-remote chat --stream --session <会话ID> --max-tokens 2048 --prompt '逐步解释结果'
@@ -98,6 +101,12 @@ scripts/qwen-remote --json memories --project 研发
 可用 `--json` 输出机器可读结果。发送失败时，客户端输出会话 ID 和请求键；对同一会话和问题使用相同的 `--request-key` 可以取回已保存的回答。网页和远程命令行共用同一份会话记录。有状态会话先取最近 20 轮问答。如果模型报告超出窗口，网关会逐步移除较早的完整问答，保留显式记忆和当前问题。发生省略时，网页、终端和纯文本导出的助手标签显示实际范围。例如“带入历史 5/24 轮”表示回答只参考了此前 24 轮中的最近 5 轮。全部历史仍可查看。
 
 在工作台侧栏的「查找会话」输入标题、项目名或记得的一段原文，点击结果可继续对话。远程命令行使用 `sessions --search`，API 使用 `GET /api/sessions?q=关键词`。最多输入 128 个字符，按字面子串查找，英文字母忽略 ASCII 大小写，`%` 和 `_` 也可以直接查找。结果仅来自当前账号，按最近活动排序。正文命中时显示最近一次匹配附近的文字。
+
+在「会话所属项目」选择项目后，列表只显示该项目的会话。可以同时搜索正文，选「未分项目」查看创建时留空的会话。「清除」恢复全部项目和空关键词。切换范围会保留右侧已打开的对话和未发送草稿。「更多项目」继续载入项目名，「更多会话」继续读取当前条件下的结果。另一台设备新增项目后，点击「查找」可刷新目录。
+
+API 使用 `GET /api/sessions?project=测站&q=误差系数`。项目名逐字匹配并区分大小写，选定的范围在关键词匹配和分页之前生效。省略 `project` 查看全部，显式 `project=` 只查未分项目。传入项目时成功响应带 `X-Qwen-Project-Filter: exact`；独立终端据此确认网关支持筛选。终端可用 `--offset` 翻会话页。
+
+`GET /api/projects` 按名称返回当前账号的项目及会话数。例如 `{"project":"测站","session_count":3}` 表示该项目有 3 个会话，空名称表示未分项目。项目目录只统计存在的会话，删除最后一个会话后该项目从目录消失，项目记忆仍可使用。每页默认 100 项，`limit` 范围为 1–200。把上页最后一个完整项目名原样传入查询参数 `after` 继续读取，`after=` 从空名称之后开始。终端对应 `projects --limit 50 --after '测站'`。查阅目录和历史无需启动模型。
 
 点击会话标题旁的「改名」可在第一次提问前或之后命名。网页、搜索结果、导出和从该会话新建的分支都会使用新标题。其他设备上已打开的同一会话在下一次前台同步时更新。两端同时编辑时，网页保留你的草稿并显示当前服务器标题，可核对后再保存。改名保留最近问答的排列顺序。
 

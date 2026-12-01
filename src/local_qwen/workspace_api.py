@@ -115,9 +115,19 @@ def workspace_router(accounts, identity, open_completion, tiers, *, import_max_b
         return messages, total
 
     @router.get("/sessions")
-    def sessions(limit: int = Query(30, ge=1, le=100), offset: int = Query(0, ge=0),
-                 q: str = Query("", max_length=128), store=Depends(space)):
-        return store.search_sessions(q, limit, offset)
+    def sessions(response: Response, limit: int = Query(30, ge=1, le=100), offset: int = Query(0, ge=0),
+                 q: str = Query("", max_length=128), project: str | None = Query(None, max_length=80),
+                 store=Depends(space)):
+        response.headers["Cache-Control"] = "private, no-store"
+        if project is not None:
+            response.headers["X-Qwen-Project-Filter"] = "exact"
+        return store.search_sessions(q, limit, offset, project)
+
+    @router.get("/projects")
+    def projects(response: Response, limit: int = Query(100, ge=1, le=200),
+                 after: str | None = Query(None, max_length=80), store=Depends(space)):
+        response.headers["Cache-Control"] = "private, no-store"
+        return store.projects(limit, after)
 
     def permit_model(model, user):
         if model not in tiers:

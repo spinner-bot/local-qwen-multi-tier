@@ -241,38 +241,41 @@ class ConversationStore:
                 db.execute("UPDATE sessions SET title=? WHERE id=?", (title, session_id))
         return {"id": session_id, "title": title}
 
-    def list_sessions(self, limit: int = 20, offset: int = 0) -> list[dict]:
+    def projects(self, limit: int, after: str | None = None) -> list[dict]:
+        where = "WHERE project > :after" if after is not None else ""
         with self._connect() as db:
-            rows = db.execute(
-                """SELECT s.*, COUNT(m.id) AS message_count
-                   FROM sessions s LEFT JOIN messages m ON m.session_id = s.id
-                   GROUP BY s.id ORDER BY s.updated_at DESC, s.rowid DESC LIMIT ? OFFSET ?""",
-                (limit, offset),
-            ).fetchall()
-        return [dict(row) for row in rows]
+            rows = db.execute(f"""SELECT project,COUNT(*) AS session_count FROM sessions {where}
+                                  GROUP BY project ORDER BY project LIMIT :limit""",
+                              {"after": after, "limit": limit})
+            return [dict(row) for row in rows]
 
-    def search_sessions(self, query: str, limit: int, offset: int) -> list[dict]:
+    def list_sessions(self, limit: int = 20, offset: int = 0, project: str | None = None) -> list[dict]:
+        return self.search_sessions("", limit, offset, project)
+
+    def search_sessions(self, query: str, limit: int, offset: int, project: str | None = None) -> list[dict]:
         query = query.strip()
-        if not query:
-            return self.list_sessions(limit, offset)
+        # Only fixed SQL fragments are combined. Bind every user-supplied value.
+        fields = ["s.*", "(SELECT count(*) FROM messages WHERE session_id=s.id) AS message_count"]
+        conditions = []
+        join = ""
+        if project is not None:
+            conditions.append("s.project = :project")
+        if query:
+            fields += ["hit.id AS match_id",
+                       """substr(hit.content, max(1, instr(lower(hit.content), lower(:q)) - 20),
+                                 length(:q) + 60) AS match_excerpt"""]
+            join = """LEFT JOIN messages AS hit ON hit.id = (
+                          SELECT m.id FROM messages AS m
+                          WHERE m.session_id=s.id AND instr(lower(m.content), lower(:q)) > 0
+                          ORDER BY m.id DESC LIMIT 1)"""
+            conditions.append("""(instr(lower(s.title), lower(:q)) > 0
+                                OR instr(lower(s.project), lower(:q)) > 0 OR hit.id IS NOT NULL)""")
+        where = "WHERE " + " AND ".join(conditions) if conditions else ""
         with self._connect() as db:
-            rows = db.execute(
-                """SELECT s.*,
-                          (SELECT count(*) FROM messages WHERE session_id=s.id) AS message_count,
-                          hit.id AS match_id,
-                          substr(hit.content, max(1, instr(lower(hit.content), lower(:q)) - 20),
-                                 length(:q) + 60) AS match_excerpt
-                   FROM sessions AS s
-                   LEFT JOIN messages AS hit ON hit.id = (
-                       SELECT m.id FROM messages AS m
-                       WHERE m.session_id=s.id AND instr(lower(m.content), lower(:q)) > 0
-                       ORDER BY m.id DESC LIMIT 1)
-                   WHERE instr(lower(s.title), lower(:q)) > 0
-                      OR instr(lower(s.project), lower(:q)) > 0 OR hit.id IS NOT NULL
-                   ORDER BY s.updated_at DESC, s.rowid DESC LIMIT :limit OFFSET :offset""",
-                {"q": query, "limit": limit, "offset": offset},
-            ).fetchall()
-        return [dict(row) for row in rows]
+            rows = db.execute(f"""SELECT {", ".join(fields)} FROM sessions AS s {join} {where}
+                                  ORDER BY s.updated_at DESC, s.rowid DESC LIMIT :limit OFFSET :offset""",
+                              {"project":project, "q":query, "limit":limit, "offset":offset})
+            return [dict(row) for row in rows]
 
     def receipt(self, session_id: str, request_key: str):
         with self._connect() as db:
