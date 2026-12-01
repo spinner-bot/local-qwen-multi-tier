@@ -13,7 +13,7 @@ from starlette.responses import JSONResponse, StreamingResponse
 from .protocol import Completion
 from .store import ForkConflict, ForkDeleted, MemoryChanged, MemoryFull, TitleChanged, memory_revision
 from .transcript import write_transcript
-from .turn_stream import NDJSON, OwnedStream, finish_fields, replay_turn, stream_turn
+from .turn_stream import NDJSON, OwnedStream, replay_turn, stream_turn, turn_metadata
 
 
 Project = Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)]
@@ -100,8 +100,9 @@ def workspace_router(accounts, identity, open_completion, tiers):
         prompt = "你是本地中文助手。"
         if notes:
             prompt += "以下是用户保存的背景资料。\n" + json.dumps(notes, ensure_ascii=False)
-        return [{"role":"system","content":prompt}, *store.history(session["id"]),
-                {"role":"user","content":content}]
+        history, total = store.history_for_turn(session["id"])
+        messages = [{"role":"system","content":prompt}, *history, {"role":"user","content":content}]
+        return messages, total
 
     @router.get("/sessions")
     def sessions(limit: int = Query(30, ge=1, le=100), offset: int = Query(0, ge=0),
@@ -214,24 +215,28 @@ def workspace_router(accounts, identity, open_completion, tiers):
                     if receipt["fingerprint"] != fingerprint:
                         raise HTTPException(409, "相同请求键已经用于其他内容")
                     reason = receipt.get("finish_reason")
+                    context = receipt.get("history_context")
                     if streaming:
-                        return replay_turn(receipt["content"], receipt["omitted_turns"], reason)
+                        return replay_turn(receipt["content"], receipt["omitted_turns"], reason, context)
                     return {"role":"assistant", "content":receipt["content"],
-                            "omitted_history_turns":receipt["omitted_turns"], **finish_fields(reason)}
+                            **turn_metadata(receipt["omitted_turns"], reason, context)}
             if persist is None:
                 raise HTTPException(409, "此会话正在写入")
-            messages = await asyncio.to_thread(turn_messages, store, session, body.content)
+            messages, total = await asyncio.to_thread(turn_messages, store, session, body.content)
             completion = Completion(model=session["tier"], messages=messages, max_tokens=body.max_tokens,
                                     stream=streaming)
             upstream, omitted = await resources.enter_async_context(
                 open_completion(completion, user, session_id=sid))
+            context = {"total_turns": total, "included_turns": (len(messages) - 2) // 2 - omitted}
 
             def save(answer, reason):
                 store.append_turn(sid, body.content, answer, request_key=request_key,
-                                  fingerprint=fingerprint, omitted_turns=omitted, **finish_fields(reason))
+                                  fingerprint=fingerprint, omitted_turns=omitted, history_context=context,
+                                  finish_reason="length" if reason == "length" else None)
 
             if streaming:
-                return OwnedStream(stream_turn(upstream, save, omitted, persist=persist), resources.pop_all(), media_type=NDJSON)
+                events = stream_turn(upstream, save, omitted, history_context=context, persist=persist)
+                return OwnedStream(events, resources.pop_all(), media_type=NDJSON)
             try:
                 choice = json.loads(await upstream.aread())["choices"][0]
                 answer = choice["message"]["content"]
@@ -243,8 +248,7 @@ def workspace_router(accounts, identity, open_completion, tiers):
             except (ValueError, TypeError, KeyError, IndexError):
                 raise HTTPException(502, "模型返回了空白或无效回答")
             await persist(save, answer, reason)
-            return {"role":"assistant","content":answer,
-                    "omitted_history_turns":omitted, **finish_fields(reason)}
+            return {"role":"assistant","content":answer, **turn_metadata(omitted, reason, context)}
 
     @router.get("/memories")
     def memories(project: Project = "", store=Depends(space)):
