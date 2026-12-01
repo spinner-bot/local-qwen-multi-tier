@@ -3,37 +3,17 @@ import asyncio
 import fcntl
 import uuid
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
-from typing import Literal
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
 
 from .accounts import Accounts
 from .backend import Backend, Unavailable
 from .config import load_tiers
+from .protocol import Completion
 from .http_limits import RequestLimits
 from .scheduler import Capacity, Scheduler
-
-
-class Message(BaseModel):
-    role: Literal["system", "user", "assistant"]
-    content: str = Field(max_length=200000)
-
-
-class Completion(BaseModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-    model: str
-    messages: list[Message] = Field(min_length=1, max_length=128)
-    stream: bool = False
-    max_tokens: int = Field(default=1024, gt=0, le=65536)
-    temperature: float = Field(default=.7, ge=0, le=2)
-    top_p: float = Field(default=1, gt=0, le=1)
-    stop: str | list[str] | None = None
-    stream_options: dict[Literal["include_usage"], bool] | None = None
-    chat_template_kwargs: dict[Literal["enable_thinking"], bool] = Field(
-        default_factory=lambda: {"enable_thinking": False})
 
 
 class LeasedStream(StreamingResponse):
