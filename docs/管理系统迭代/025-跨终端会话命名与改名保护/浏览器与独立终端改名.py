@@ -29,10 +29,10 @@ def verify(tab, accounts, token, url):
               window.firstRow=el('messages').firstElementChild; el('prompt').value='留给下一问的草稿';
               el('open-rename').click()""")
     tab.wait("el('rename-dialog').open && document.activeElement===el('rename-title')")
-    tab.js("el('rename-title').value='个人复核 🌿'")
+    tab.js("el('rename-title').value='个人复核记录'")
     assert cli("rename",sid,"远端交接","--if-title","班组旧标题") == "远端交接"
     tab.wait("el('title').textContent==='远端交接' && !el('no-matches').hidden && el('rename-dialog').open")
-    assert tab.js("el('rename-title').value") == "个人复核 🌿"
+    assert tab.js("el('rename-title').value") == "个人复核记录"
     tab.submit("rename",{})
     tab.wait("!el('rename-error').hidden && el('rename-error').textContent.includes('远端交接')")
     tab.wait("el('rename-save').textContent==='核对后保存' && document.documentElement.scrollWidth<=390")
@@ -41,9 +41,9 @@ def verify(tab, accounts, token, url):
         Path(os.environ["QWEN_RENAME_SCREENSHOT"]).write_bytes(base64.b64decode(image["data"]))
     assert cli("--json","rename",sid,"另一端再次整理","--if-title","远端交接")
     tab.submit("rename",{})
-    tab.wait("el('rename-error').textContent.includes('另一端再次整理') && el('rename-title').value==='个人复核 🌿'")
+    tab.wait("el('rename-error').textContent.includes('另一端再次整理') && el('rename-title').value==='个人复核记录'")
     tab.submit("rename",{})
-    tab.wait("el('title').textContent==='个人复核 🌿' && !el('rename-dialog').open && document.activeElement===el('open-rename')")
+    tab.wait("el('title').textContent==='个人复核记录' && !el('rename-dialog').open && document.activeElement===el('open-rename')")
     assert tab.js("el('prompt').value==='留给下一问的草稿' && el('query').value==='班组旧标题'")
     assert tab.js("firstRow===el('messages').firstElementChild && Math.abs(el('messages').scrollTop-oldTop)<2")
     data = json.loads(cli("--json","sessions","--search","个人复核"))
@@ -71,6 +71,22 @@ def verify(tab, accounts, token, url):
     tab.call("Input.dispatchKeyEvent",type="keyUp",key="Escape",code="Escape",windowsVirtualKeyCode=27)
     tab.wait("!el('rename-dialog').open")
     print("拒绝超长标题，模拟丢失已保存的回执后重试成功，会话重新进入原筛选列表。Escape 取消有效。",flush=True)
+    tab.js("""window.fetch=async (...args)=>{
+                const reply=await window.realFetch(...args);
+                if(String(args[0]).startsWith('/api/sessions?')){
+                  window.fetch=window.realFetch;
+                  await new Promise(resolve=>window.releaseSearch=resolve);
+                }
+                return reply;
+              }""")
+    assert cli("rename",sid,"已转入归档") == "已转入归档"
+    tab.wait("typeof window.releaseSearch==='function'")
+    tab.js("el('older').click()")
+    tab.wait("!state.busy && el('messages').children.length>80")
+    tab.js("window.releaseSearch()")
+    tab.wait("!el('no-matches').hidden && el('sessions').children.length===0")
+    assert tab.js("el('title').textContent==='已转入归档' && el('prompt').value==='留给下一问的草稿'")
+    print("筛选响应延迟期间翻阅旧记录，下一次真实状态轮询补回筛选结果。",flush=True)
 
 
 if __name__ == "__main__":
