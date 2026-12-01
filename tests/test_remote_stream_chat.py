@@ -180,7 +180,7 @@ class RemoteStreamChat(unittest.TestCase):
         self.assertEqual([row["content"] for row in self.store.history(self.sid)], ["原题","开头结尾"])
 
     def test_lost_commit_ack_emits_no_json_and_reuses_saved_answer(self):
-        args = ["chat", "--stream", "--session", self.sid, "--prompt", "确认"]
+        args = ["chat", "--stream", "--session", self.sid, "--prompt", "确认", "--max-tokens", "2048"]
         self.drop_ack = True
         proc = self.start(["--json", *args], stdout=subprocess.PIPE)
         self.assertTrue(self.first_sent.wait(4))
@@ -190,6 +190,7 @@ class RemoteStreamChat(unittest.TestCase):
         self.assertEqual(proc.returncode, 1)
         self.assertEqual(output, b"")
         self.assertIn("未收到本轮提交回执", error.decode())
+        self.assertIn("--max-tokens 2048", error.decode())
         key = re.search(r"--request-key ([0-9a-f]{32})", error.decode()).group(1)
         self.assertEqual(len(self.store.history(self.sid)), 2)
         self.drop_ack = False
@@ -198,6 +199,17 @@ class RemoteStreamChat(unittest.TestCase):
         self.assertEqual(json.loads(retry.stdout)["content"], "开头结尾")
         self.assertEqual(self.calls, [True])
         self.assertEqual(len(self.store.history(self.sid)), 2)
+
+    def test_invalid_budget_is_rejected_before_creating_a_session(self):
+        before = self.api.get("/api/sessions").json()
+        for value in ("0", "8193", "1.5", "none"):
+            result = subprocess.run([*self.cli, "chat", "--prompt", "不要建会话", "--max-tokens", value],
+                                    env=self.env, capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("--max-tokens", result.stderr)
+            self.assertEqual(result.stdout, "")
+        self.assertEqual(self.api.get("/api/sessions").json(), before)
+        self.assertEqual(self.calls, [])
 
     def test_interactive_tty_streams_by_default_and_prints_answer_once(self):
         master, slave = pty.openpty()

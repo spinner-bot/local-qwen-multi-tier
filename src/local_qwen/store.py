@@ -39,10 +39,7 @@ def session_head(path: Path, session_id: str) -> dict | None:
 
 
 def public_message(row):
-    result = dict(row)
-    if result["origin_tier"] is None:
-        del result["origin_tier"]
-    return result
+    return {name: value for name, value in dict(row).items() if value is not None}
 
 
 class TitleChanged(ValueError):
@@ -153,8 +150,8 @@ class ConversationStore:
             )
             if not created.rowcount:
                 return None
-            db.execute("""INSERT INTO messages(session_id,role,content,created_at,origin_tier)
-                          SELECT ?,m.role,m.content,m.created_at,
+            db.execute("""INSERT INTO messages(session_id,role,content,created_at,finish_reason,origin_tier)
+                          SELECT ?,m.role,m.content,m.created_at,m.finish_reason,
                                  CASE WHEN m.role='assistant' THEN COALESCE(m.origin_tier,s.tier) END
                           FROM messages m JOIN sessions s ON s.id=m.session_id
                           WHERE m.session_id=? ORDER BY m.id""", (branch_id, source_id))
@@ -216,12 +213,13 @@ class ConversationStore:
 
     def receipt(self, session_id: str, request_key: str):
         with self._connect() as db:
-            row = db.execute("""SELECT r.fingerprint, r.omitted_turns, m.content FROM turn_receipts r
+            row = db.execute("""SELECT r.fingerprint, r.omitted_turns, m.content, m.finish_reason FROM turn_receipts r
                 JOIN messages m ON m.id=r.answer_id WHERE r.session_id=? AND r.request_key=?""", (session_id, request_key)).fetchone()
-        return dict(row) if row else None
+        return public_message(row) if row else None
 
     def append_turn(self, session_id: str, user_text: str, assistant_text: str,
-                    *, request_key: str = "", fingerprint: str = "", omitted_turns: int = 0) -> None:
+                    *, request_key: str = "", fingerprint: str = "", omitted_turns: int = 0,
+                    finish_reason: str | None = None) -> None:
         now = _now()
         with self._connect() as db:
             updated = db.execute("""UPDATE sessions
@@ -230,10 +228,10 @@ class ConversationStore:
             if not updated.rowcount:
                 raise KeyError(f"unknown conversation session {session_id}")
             db.executemany(
-                "INSERT INTO messages(session_id, role, content, created_at) VALUES (?, ?, ?, ?)",
+                "INSERT INTO messages(session_id, role, content, created_at, finish_reason) VALUES (?, ?, ?, ?, ?)",
                 [
-                    (session_id, "user", user_text, now),
-                    (session_id, "assistant", assistant_text, now),
+                    (session_id, "user", user_text, now, None),
+                    (session_id, "assistant", assistant_text, now, finish_reason),
                 ],
             )
             if request_key:
@@ -253,7 +251,7 @@ class ConversationStore:
 
     def messages_after(self, session_id: str, after: int, limit: int) -> list[dict]:
         with self._connect() as db:
-            rows = db.execute("""SELECT id, role, content, created_at, origin_tier FROM messages
+            rows = db.execute("""SELECT id, role, content, created_at, origin_tier, finish_reason FROM messages
                 WHERE session_id=? AND id>? ORDER BY id LIMIT ?""",
                 (session_id, after, limit)).fetchall()
         return [public_message(row) for row in rows]
@@ -279,7 +277,7 @@ class ConversationStore:
                 predicate += f" AND id {operator} ?"
                 params.append(cursor)
             order = "ASC" if after is not None else "DESC"
-            rows = db.execute(f"SELECT id,role,content,created_at,origin_tier FROM messages WHERE {predicate} "
+            rows = db.execute(f"SELECT id,role,content,created_at,origin_tier,finish_reason FROM messages WHERE {predicate} "
                               f"ORDER BY id {order} LIMIT ?", [*params, limit]).fetchall()
             if after is None:
                 rows.reverse()
@@ -304,7 +302,7 @@ class ConversationStore:
             if meta is None:
                 yield None
                 return
-            rows = db.execute("SELECT id, role, content, created_at, origin_tier FROM messages "
+            rows = db.execute("SELECT id, role, content, created_at, origin_tier, finish_reason FROM messages "
                               "WHERE session_id=? ORDER BY id", (session_id,))
             yield dict(meta), map(public_message, rows)
 

@@ -126,7 +126,7 @@ def verify_queue(tab, url, alice, bob, allow_load):
     print("Chromium 显示排队第 1 位和加载阶段，终端读到同一会话，另一账号看不到该会话，排队取消后立即重试成功")
 
 
-def main(verify_more=None):
+def main(verify_more=None, *, upstream_reply=None):
     exe = os.environ.get("CHROMIUM") or str(next(Path.home().glob(".cache/ms-playwright/chromium-*/chrome-linux64/chrome")))
     with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener:
         root = Path(tmp)
@@ -138,6 +138,10 @@ def main(verify_more=None):
 
         def backend(request):
             data = json.loads(request.content)
+            if upstream_reply is not None:
+                response = upstream_reply(data)
+                if response is not None:
+                    return response
             if not data["stream"]:
                 return httpx.Response(200, json={"choices":[{"message":{"content":"终端回答已保存。"}}]})
             if data["model"] == "l2":

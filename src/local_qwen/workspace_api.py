@@ -13,7 +13,7 @@ from starlette.responses import JSONResponse, StreamingResponse
 from .protocol import Completion
 from .store import ForkConflict, ForkDeleted, MemoryChanged, MemoryFull, TitleChanged, memory_revision
 from .transcript import write_transcript
-from .turn_stream import NDJSON, OwnedStream, replay_turn, stream_turn
+from .turn_stream import NDJSON, OwnedStream, finish_fields, replay_turn, stream_turn
 
 
 Project = Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)]
@@ -213,10 +213,11 @@ def workspace_router(accounts, identity, open_completion, tiers):
                 if receipt:
                     if receipt["fingerprint"] != fingerprint:
                         raise HTTPException(409, "相同请求键已经用于其他内容")
+                    reason = receipt.get("finish_reason")
                     if streaming:
-                        return replay_turn(receipt["content"], receipt["omitted_turns"])
+                        return replay_turn(receipt["content"], receipt["omitted_turns"], reason)
                     return {"role":"assistant", "content":receipt["content"],
-                            "omitted_history_turns":receipt["omitted_turns"]}
+                            "omitted_history_turns":receipt["omitted_turns"], **finish_fields(reason)}
             if persist is None:
                 raise HTTPException(409, "此会话正在写入")
             messages = await asyncio.to_thread(turn_messages, store, session, body.content)
@@ -225,21 +226,25 @@ def workspace_router(accounts, identity, open_completion, tiers):
             upstream, omitted = await resources.enter_async_context(
                 open_completion(completion, user, session_id=sid))
 
-            def save(answer):
+            def save(answer, reason):
                 store.append_turn(sid, body.content, answer, request_key=request_key,
-                                  fingerprint=fingerprint, omitted_turns=omitted)
+                                  fingerprint=fingerprint, omitted_turns=omitted, **finish_fields(reason))
 
             if streaming:
                 return OwnedStream(stream_turn(upstream, save, omitted, persist=persist), resources.pop_all(), media_type=NDJSON)
             try:
-                answer = json.loads(await upstream.aread())["choices"][0]["message"]["content"]
+                choice = json.loads(await upstream.aread())["choices"][0]
+                answer = choice["message"]["content"]
+                reason = choice.get("finish_reason")
+                if reason not in (None, "stop", "length"):
+                    raise ValueError("unsupported finish reason")
                 if not isinstance(answer, str) or not answer.strip():
                     raise ValueError("empty")
             except (ValueError, TypeError, KeyError, IndexError):
                 raise HTTPException(502, "模型返回了空白或无效回答")
-            await persist(save, answer)
+            await persist(save, answer, reason)
             return {"role":"assistant","content":answer,
-                    "omitted_history_turns":omitted}
+                    "omitted_history_turns":omitted, **finish_fields(reason)}
 
     @router.get("/memories")
     def memories(project: Project = "", store=Depends(space)):

@@ -45,7 +45,8 @@ function logout(reason="") {
   el("model-info").textContent = "";
   el("model").replaceChildren();
   for (const id of ["messages","sessions","memories"]) el(id).replaceChildren();
-  for (const id of ["prompt","project","key","value","token","query"]) el(id).value = "";
+  el("compose").reset();
+  for (const id of ["project","key","value","token","query"]) el(id).value = "";
   el("title").textContent = "选择或新建会话";
   el("context").textContent = "";
   el("history-nav").hidden = el("compose").hidden = el("remove").hidden = true;
@@ -235,12 +236,16 @@ async function list(append=false, query=state.query) {
   el("clear-search").hidden = !query;
   el("no-matches").hidden = !query || state.sessions.length > 0;
 }
+function markOutputLimit(label, row) {
+  if (row.finish_reason === "length") label.textContent += " · 达到输出上限，可发消息继续";
+}
 function message(row, parent=el("messages"), query="") {
   const item = document.createElement("div");
   item.className = "message"+(row.role === "user" ? " mine" : "");
   const label = document.createElement("b");
   label.textContent = row.role === "user" ? "你" : "Qwen";
   if (row.origin_tier) label.textContent += " · "+row.origin_tier.toUpperCase();
+  markOutputLimit(label, row);
   item.append(label);
   const fold = text => text.replace(/[A-Z]/g, ch => ch.toLowerCase());
   const start = query ? fold(row.content).indexOf(fold(query)) : -1;
@@ -428,7 +433,7 @@ async function openSession(id, match=null, preserveDraft=false) {
   state.session=detail;
   el("title").textContent=detail.title || "新会话";
   el("context").textContent=[detail.tier.toUpperCase(),detail.project].filter(Boolean).join(" · ");
-  if (switching && !preserveDraft) el("prompt").value="";
+  if (switching && !preserveDraft) el("compose").reset();
   if (switching) { resetFork(); resetRename(); }
   el("send").hidden=false; el("pending").textContent="";
   el("scope").replaceChildren(new Option("个人",""));
@@ -544,7 +549,7 @@ function closeConversation(preserveDraft) {
   el("messages").replaceChildren();
   el("title").textContent="选择或新建会话"; el("context").textContent="";
   el("history-nav").hidden=el("remove").hidden=el("send").hidden=true;
-  if (!preserveDraft) el("prompt").value="";
+  if (!preserveDraft) el("compose").reset();
   el("compose").hidden=!el("prompt").value;
   el("pending").textContent=el("compose").hidden ? "" : "原会话已删除，可在新会话继续这份草稿。";
   state.before=state.after=null;
@@ -730,6 +735,7 @@ async function readAnswer(response, append) {
 }
 form("compose",async () => {
   const content=el("prompt").value.trim();
+  const maxTokens=el("max-tokens").valueAsNumber;
   if (!content || !state.session) return;
   const id=state.session.id;
   if (state.after) await historyPage(id);
@@ -744,10 +750,10 @@ form("compose",async () => {
   history.scrollTop=history.scrollHeight;
   let committed = false;
   try {
-    if (!state.retry || state.retry.id!==id || state.retry.content!==content) {
-      state.retry={id,content,key:crypto.randomUUID()};
+    if (!state.retry || state.retry.id!==id || state.retry.content!==content || state.retry.maxTokens!==maxTokens) {
+      state.retry={id,content,maxTokens,key:crypto.randomUUID()};
     }
-    const response = await request("/api/sessions/"+id+"/turns","POST",{content},state.abort.signal,
+    const response = await request("/api/sessions/"+id+"/turns","POST",{content,max_tokens:maxTokens},state.abort.signal,
                 {"Accept":"application/x-ndjson", "Idempotency-Key":state.retry.key});
     const answer = await readAnswer(response, text => {
       const follow = history.scrollHeight-history.scrollTop-history.clientHeight < 40;
@@ -761,8 +767,9 @@ form("compose",async () => {
     });
     committed=true;
     question.dataset.provisional = preview.dataset.provisional = "";
+    markOutputLimit(preview.firstChild, answer);
     preview.removeAttribute("aria-busy");
-    el("prompt").value="";
+    el("compose").reset();
     state.retry=null;
     if (answer.omitted_history_turns) notice("本次回答少带入了 "+answer.omitted_history_turns+" 轮较早对话，历史记录已保留。");
     await syncMessages(id, state.epoch);

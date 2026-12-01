@@ -79,6 +79,21 @@ class WorkspaceSchemaTests(unittest.TestCase):
         self.assertIsNone(ConversationStore(self.path).session(sid))
         self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
 
+    def test_pre_limit_messages_and_receipts_remain_unknown_after_migration(self):
+        old = ConversationStore(self.path)
+        sid = old.create_session("l1")
+        old.append_turn(sid, "旧问题", "旧回答", request_key="legacy", fingerprint="key")
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute("ALTER TABLE messages DROP COLUMN finish_reason")
+            db.commit()
+        upgraded = ConversationStore(self.path)
+        self.assertEqual(upgraded.receipt(sid, "legacy"),
+                         {"content":"旧回答", "fingerprint":"key", "omitted_turns":0})
+        upgraded.append_turn(sid, "新问题", "半句", finish_reason="length")
+        rows = upgraded.messages_after(sid, 0, 8)
+        self.assertEqual([row.get("finish_reason") for row in rows], [None,None,None,"length"])
+        self.assertEqual([row["content"] for row in rows], ["旧问题","旧回答","新问题","半句"])
+
     def test_failed_migration_does_not_leave_partially_created_tables(self):
         with closing(sqlite3.connect(self.path)) as db:
             db.execute("CREATE TABLE messages(unexpected TEXT)")

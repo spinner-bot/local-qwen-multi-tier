@@ -23,6 +23,8 @@ def write_transcript(output, session, messages, file_format):
             who = "用户" if message["role"] == "user" else "助手"
             if message.get("origin_tier"):
                 who += " · " + message["origin_tier"].upper()
+            if message.get("finish_reason") == "length":
+                who += " · 达到输出上限"
             put(f"\n[{who} · {message['created_at']}]\n{message['content']}\n")
     else:
         raise ValueError("未知导出格式")
