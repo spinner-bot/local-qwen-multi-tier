@@ -2,10 +2,14 @@
 """A standalone client for a Qwen manager, requiring only the standard library."""
 import argparse
 import getpass
+import io
 import json
 import os
 import sys
+import time
 import uuid
+from datetime import datetime, timezone
+from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urlsplit
@@ -60,6 +64,99 @@ class Client:
     def call(self, path, method="GET", body=None, request_key=None, *, memory_revision=None):
         with self.open(path, method, body, request_key, memory_revision=memory_revision) as res:
             return None if res.status == 204 else json.load(res)
+
+
+def sse_payloads(response):
+    fields = []
+    with io.TextIOWrapper(response, encoding="utf-8-sig", newline=None) as source:
+        for line in source:
+            line = line.removesuffix("\n")
+            if not line:
+                if fields:
+                    yield "\n".join(fields)
+                    fields.clear()
+            elif line == "data" or line.startswith("data:"):
+                value = line[5:]
+                fields.append(value[1:] if value.startswith(" ") else value)
+
+
+def check_stream(response, model, record, start):
+    parts = []
+    finished = False
+    for payload in sse_payloads(response):
+        if payload == "[DONE]":
+            if finished:
+                return "".join(parts)
+            raise ValueError("流结束前缺少正常停止原因")
+        event = json.loads(payload)
+        if event.get("model") != model or "error" in event:
+            raise ValueError("流式响应模型不符或返回错误事件")
+        choices = event["choices"]
+        if choices == [] and "usage" in event:
+            continue
+        if finished or len(choices) != 1:
+            raise ValueError("流式回复序列无效")
+        choice = choices[0]
+        text = choice["delta"].get("content")
+        if text is not None and not isinstance(text, str):
+            raise ValueError("流式正文格式错误")
+        if text:
+            if not parts:
+                record["first_content_ms"] = round((time.perf_counter() - start) * 1000, 2)
+            parts.append(text)
+        reason = choice.get("finish_reason")
+        if reason is not None:
+            if reason != "stop":
+                raise ValueError(f"流式回复未正常停止（{reason}）")
+            finished = True
+    raise ValueError("流式连接在 [DONE] 前关闭")
+
+
+def check_case(api, model, stream):
+    messages = [{"role":"user", "content":"只输出 1+1 的阿拉伯数字结果。"}]
+    expected = "2"
+    if stream:
+        messages = [{"role":"user", "content":"我的代号是琥珀。"},
+                    {"role":"assistant", "content":"知道了。"},
+                    {"role":"user", "content":"我的代号是什么？只输出代号。"}]
+        expected = "琥珀"
+    body = {"model":model, "messages":messages, "max_tokens":32, "temperature":0,
+            "stream":stream, "chat_template_kwargs":{"enable_thinking":False}}
+    record = {"case":"stream_context" if stream else "json_arithmetic", "status":"failed"}
+    start = time.perf_counter()
+    try:
+        with api.open("/v1/chat/completions", "POST", body) as response:
+            record["http_status"] = response.status
+            record["request_id"] = response.headers.get("X-Request-ID")
+            if not record["request_id"]:
+                raise ValueError("缺少网关请求编号")
+            expected_type = "text/event-stream" if stream else "application/json"
+            if response.headers.get_content_type() != expected_type:
+                raise ValueError("响应媒体类型不符")
+            if stream:
+                answer = check_stream(response, model, record, start)
+            else:
+                data = json.load(response)
+                if data.get("model") != model:
+                    raise ValueError("普通响应模型与请求不符")
+                choice, = data["choices"]
+                if choice.get("finish_reason") != "stop":
+                    raise ValueError("普通回复未正常停止")
+                answer = choice["message"]["content"]
+            if not isinstance(answer, str):
+                raise ValueError("缺少文本回答")
+            record["answer"] = answer[:256]
+            if answer.strip() != expected:
+                raise ValueError(f"期望严格回答 {expected!r}")
+            record["status"] = "passed"
+    except GatewayError as exc:
+        record.update(http_status=exc.status, code=exc.code, detail=str(exc))
+        if (exc.status, exc.code) in ((503, "insufficient_gpus"), (429, "queue_full")):
+            record["status"] = "deferred"
+    except (ValueError, OSError, HTTPException, KeyError, TypeError, AttributeError) as exc:
+        record["detail"] = str(exc) or type(exc).__name__
+    record["elapsed_ms"] = round((time.perf_counter() - start) * 1000, 2)
+    return record
 
 
 def emit(value, as_json):
