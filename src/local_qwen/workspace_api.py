@@ -12,7 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 from starlette.responses import JSONResponse, StreamingResponse
 
-from .protocol import Completion
+from .protocol import MAX_MESSAGE_CHARS, Completion
 from .store import (ForkConflict, ForkDeleted, ImportConflict, ImportDeleted, MemoryChanged, MemoryFull,
                     SessionChanged, TitleChanged, memory_revision)
 from .transcript import write_transcript
@@ -110,7 +110,7 @@ def workspace_router(accounts, identity, open_completion, tiers, *, import_max_b
         prompt = "你是本地中文助手。"
         if notes:
             prompt += "以下是用户保存的背景资料。\n" + json.dumps(notes, ensure_ascii=False)
-        history, total = store.history_for_turn(session["id"])
+        history, total = store.history_for_turn(session["id"], MAX_MESSAGE_CHARS)
         messages = [{"role":"system","content":prompt}, *history, {"role":"user","content":content}]
         return messages, total
 
