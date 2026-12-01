@@ -60,6 +60,12 @@ def verify(tab, accounts, token, url):
     response.raise_for_status()
     tab.js("el('usage-refresh').click()")
     tab.wait("el('usage-summary').textContent.includes('输入 33 / 输出 6 token') && el('usage-models').textContent.includes('L2')")
+    historic=cli("usage","--days","1","--through",yesterday)
+    assert historic["totals"]["total_tokens"]==22 and historic["through_date"]==yesterday
+    tab.js("el('usage-through').value="+json.dumps(yesterday)+";el('usage-through').dispatchEvent(new Event('change'))")
+    tab.wait("el('usage-summary').textContent.includes('输入 17 / 输出 5 token') && el('usage-models').textContent.includes('L5')")
+    tab.js("el('usage-through').value='';el('usage-through').dispatchEvent(new Event('change'))")
+    tab.wait("el('usage-summary').textContent.includes('输入 33 / 输出 6 token')")
     # A slow old range must not replace a newer range or another user's report.
     tab.js("""window.fetch=async (...args)=>{
       const response=await originalUsageFetch(...args);
