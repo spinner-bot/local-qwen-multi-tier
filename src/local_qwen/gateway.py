@@ -13,6 +13,7 @@ from .backend import Backend, Unavailable
 from .config import load_tiers
 from .protocol import Completion
 from .http_limits import RequestLimits
+from .workspace_api import workspace_router
 from .scheduler import Capacity, Scheduler
 
 
@@ -107,4 +108,5 @@ def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_
         response.headers["X-Request-ID"] = uuid.uuid4().hex
         return response
 
+    app.include_router(workspace_router(accounts, identity, forward, tiers))
     return app
