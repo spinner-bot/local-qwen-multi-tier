@@ -13,6 +13,8 @@ scripts/qwen-manager serve
 
 本机浏览器打开 `http://127.0.0.1:8120`。其他电脑先执行 `ssh -N -L 8120:127.0.0.1:8120 sqs_A100`，再用同一地址打开工作台。登录后选模型，按需填写项目，点「新建会话」。会话和显式记忆保存在服务器，换终端后使用同一令牌即可继续。浏览器刷新后需重新输入令牌。
 
+点「查看所选模型的启动条件」可核对权重名称、格式、上下文长度和同组卡数。权重已备齐表示下载标记、索引、所需分片及配置文件通过本地检查。网关会单独显示已加载或正在加载的实例。冷启动空闲卡根据最近一次观测显示，最长复用 5 秒，正式启动时会重新选卡。查看详情不会加载模型。
+
 兼容客户端的 Base URL 为 `http://127.0.0.1:8120/v1`，API Key 使用个人令牌，模型填 `l1` 等层级名。`GET /v1/models` 列出层级，`POST /v1/chat/completions` 支持文本消息、常用采样参数和 SSE 流式回复。工作台使用独立的有状态会话接口。可在已启动网关的 `/openapi.json` 查看请求和响应结构。
 
 `rotate 用户名` 换发令牌，`revoke 用户名` 撤销后续访问。管理数据默认位于 `/data/Users/zrh/run/llm/manager`，可通过 `QWEN_MANAGER_HOME` 指定。个人数据按内部用户 ID 分库保存，原有 CLI 的历史库独立保留。项目记忆限同一用户、同名项目；个人记忆用于该用户的所有会话。项目同名记忆优先。
@@ -27,6 +29,7 @@ scripts/qwen-manager serve
 
 ```bash
 scripts/qwen-remote models
+scripts/qwen-remote models --details
 scripts/qwen-remote status
 scripts/qwen-remote status --session <会话ID>
 scripts/qwen-remote chat --model l2 --project 研发
@@ -37,6 +40,8 @@ scripts/qwen-remote history <会话ID>
 scripts/qwen-remote remember --project 研发 术语 '本项目对该术语的说明' --if-revision absent
 scripts/qwen-remote --json memories --project 研发
 ```
+
+程序使用个人令牌请求 `GET /api/models` 可获得同一份详情。返回中的 `sampled_at` 是 GPU 观测时间（UTC），`data` 仅包含本账号获准的层级。`weights` 为 `ready`、`incomplete` 或 `unknown`，`gpu_capacity` 为 `enough`、`insufficient` 或 `unknown`，`runtime` 为 `standby`、`loading` 或 `warm`。已加载的模型可以复用当前实例，切换模型时也可能释放原实例占用的卡。
 
 工作台等待首段回答时，会显示本次请求的排队序号或模型加载状态。在另一终端使用同一账号运行 `scripts/qwen-remote status` 也能查看进度。API 的 `GET /api/status` 保留全站活动数和等待数，`requests` 仅列出当前账号的在途请求。
 
