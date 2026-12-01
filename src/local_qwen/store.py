@@ -187,7 +187,7 @@ class ConversationStore:
                 return None
             db.execute("""INSERT INTO messages(session_id,role,content,created_at,origin_tier)
                           SELECT ?,m.role,m.content,m.created_at,
-                                 CASE WHEN m.role=\'assistant\' THEN COALESCE(m.origin_tier,s.tier) END
+                                 CASE WHEN m.role='assistant' THEN COALESCE(m.origin_tier,s.tier) END
                           FROM messages m JOIN sessions s ON s.id=m.session_id
                           WHERE m.session_id=? ORDER BY m.id""", (branch_id, source_id))
             if request_key:
@@ -327,7 +327,7 @@ class ConversationStore:
             if meta is None:
                 yield None
                 return
-            rows = db.execute("SELECT id, role, content, created_at FROM messages "
+            rows = db.execute("SELECT id, role, content, created_at, origin_tier FROM messages "
                               "WHERE session_id=? ORDER BY id", (session_id,))
             yield dict(meta), map(public_message, rows)
 
