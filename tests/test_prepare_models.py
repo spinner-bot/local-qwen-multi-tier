@@ -141,6 +141,8 @@ class PrepareModelTests(unittest.TestCase):
         self.command("--deep","l1")
         calls = self.calls()
         self.assertEqual(len(calls),4)
+        self.assertNotIn("--revision", calls[0])
+        self.assertEqual([call[call.index("--revision")+1] for call in calls[1:]], [REVISION]*3)
         self.assertEqual([call[-1] for call in calls[-2:]], [INDEX,SHARD])
         self.assertEqual((directory/SHARD).read_bytes(),(self.root/"source"/SHARD).read_bytes())
         self.assertTrue((directory/".download_complete").is_file())
