@@ -3,7 +3,7 @@ import asyncio
 import fcntl
 import uuid
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
-from typing import Annotated, Literal
+from typing import Literal
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .accounts import Accounts
 from .backend import Backend, Unavailable
 from .config import load_tiers
+from .http_limits import RequestLimits
 from .scheduler import Capacity, Scheduler
 
 
@@ -70,6 +71,8 @@ def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_
                     await scheduler.backend.stop()
 
     app = FastAPI(title="本地 Qwen", lifespan=lifespan, docs_url=None, redoc_url=None)
+
+    app.add_middleware(RequestLimits)
 
     def identity(request: Request):
         scheme, _, token = request.headers.get("Authorization", "").partition(" ")
