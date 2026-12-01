@@ -161,7 +161,8 @@ class AdminUsageTests(unittest.TestCase):
 
     def test_one_bad_workspace_retains_other_counts_and_returns_partial_status(self):
         valid = self.workspace("healthy")
-        valid.record_api_completion("l1", COUNTS)
+        with closing(sqlite3.connect(valid.path)) as db, db:
+            record_completion(db, DAY.isoformat(), "l1", "api", COUNTS)
         for kind in ("corrupt", "dropped", "view", "bad_count", "bad_schema"):
             bad = self.workspace(kind)
             if kind == "corrupt":
@@ -169,7 +170,7 @@ class AdminUsageTests(unittest.TestCase):
                 continue
             with closing(sqlite3.connect(bad.path)) as db, db:
                 if kind == "bad_count":
-                    record_completion(db, date.today().isoformat(), "l2", "api", COUNTS)
+                    record_completion(db, DAY.isoformat(), "l2", "api", COUNTS)
                     db.execute("UPDATE daily_usage SET reported_requests = requests+1")
                 else:
                     db.execute("DROP TABLE daily_usage")
@@ -180,8 +181,7 @@ class AdminUsageTests(unittest.TestCase):
         _, invalid = self.issue("bad_id")
         with closing(sqlite3.connect(self.registry.path)) as db, db:
             db.execute("UPDATE accounts SET id = '../outside' WHERE id = ?", (invalid.id,))
-        raw = self.cli("--json", "--through", max(date.today(), date.fromisoformat(
-            valid.personal_usage(1)["through_date"])).isoformat())
+        raw = self.cli("--json", "--through", DAY.isoformat())
         self.assertEqual(raw.returncode, 3, raw.stderr)
         partial = json.loads(raw.stdout)
         self.assertFalse(partial["complete"])
