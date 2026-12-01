@@ -71,10 +71,13 @@ function form(id, job) {
 async function refreshStatus() {
   const token = state.token;
   const controller = state.abort;
-  const s = await api("/api/status");
+  const id = !state.busy && !document.hidden && state.session ? state.session.id : null;
+  const epoch = state.epoch;
+  const s = await api(id ? "/api/status?session_id="+encodeURIComponent(id) : "/api/status");
   if (!token || token !== state.token) return;
   const load = s.loading ? "加载 "+s.loading : (s.model || "模型待机");
   el("runtime").textContent = s.user+" · "+load+(s.waiting ? " · 等待 "+s.waiting : "");
+  if (id && ownsView(id, epoch) && Object.hasOwn(s, "session")) await followSession(id, epoch, s.session);
   if (!controller || controller !== state.abort || !state.awaitingText || !state.session) return;
   const request = (s.requests || []).find(row => row.session_id === state.session.id);
   if (!request) return;
@@ -82,7 +85,7 @@ async function refreshStatus() {
                   running:"模型已就绪，等待首段回答"};
   el("pending").textContent = stages[request.state]+" · 已用 "+request.elapsed_seconds+" 秒";
 }
-function pollStatus(interval) {
+function pollStatus(interval, firstDelay=interval) {
   clearTimeout(state.timer);
   const tick = async () => {
     const timer = state.timer;
@@ -92,8 +95,11 @@ function pollStatus(interval) {
       if (state.timer === timer && state.token) state.timer = setTimeout(tick, interval);
     }
   };
-  if (state.token) state.timer = setTimeout(tick, interval);
+  if (state.token) state.timer = setTimeout(tick, firstDelay);
 }
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && state.token && !state.busy) pollStatus(5000, 0);
+});
 function renderSessions() {
   el("sessions").replaceChildren(...state.sessions.map(s => {
     const item = button(s.title || ("新会话 · "+s.tier.toUpperCase()), () => openSession(s.id, s.match_id));
@@ -197,6 +203,63 @@ async function historyPage(id, direction="", cursor=null) {
   const page = await historyData(id, direction, cursor);
   showHistory(page, direction, cursor);
   return page;
+}
+function ownsView(id, epoch) {
+  return state.epoch === epoch && state.session && state.session.id === id;
+}
+function followingLatest() {
+  const history = el("messages");
+  return history.scrollHeight-history.scrollTop-history.clientHeight < 40;
+}
+async function followSession(id, epoch, head) {
+  if (!head) {
+    closeConversation(true);
+    state.sessions = state.sessions.filter(row => row.id !== id);
+    renderSessions();
+    el("no-matches").hidden = !state.query || state.sessions.length > 0;
+    notice("此会话已在其他终端删除。");
+    return;
+  }
+  if (state.session.title !== head.title) {
+    state.session.title = head.title;
+    const listed = state.sessions.find(row => row.id === id);
+    if (listed) listed.title = head.title;
+    el("title").textContent = head.title || "新会话";
+    renderSessions();
+  }
+  const provisional = el("messages").querySelector("[data-provisional]");
+  if (state.after || (head.latest_id === state.lastMessage && !provisional)) return;
+  if (!provisional && !followingLatest()) {
+    state.after = state.lastMessage;
+    historyButtons();
+    return;
+  }
+  await syncMessages(id, epoch);
+}
+async function syncMessages(id, epoch) {
+  const after = state.lastMessage;
+  const page = await api("/api/sessions/"+id+"?after="+after+"&limit=40");
+  if (!ownsView(id, epoch) || state.lastMessage !== after) return;
+  const tail = page.has_more ? await historyData(id) : null;
+  if (!ownsView(id, epoch) || state.lastMessage !== after) return;
+  const history = el("messages");
+  const provisional = history.querySelectorAll("[data-provisional]");
+  const follow = followingLatest();
+  if (!provisional.length && !follow) {
+    state.after = after;
+    historyButtons();
+    return;
+  }
+  if (tail) {
+    showHistory(tail);
+    return;
+  }
+  const fragment = document.createDocumentFragment();
+  for (const row of page.messages) message(row, fragment);
+  provisional.forEach(node => node.remove());
+  history.append(fragment);
+  if (page.messages.length) state.lastMessage = page.messages[page.messages.length-1].id;
+  if (follow) history.scrollTop = history.scrollHeight;
 }
 async function openSession(id, match=null) {
   const switching = state.session && state.session.id !== id;
@@ -321,10 +384,12 @@ form("compose",async () => {
       if (follow) history.scrollTop=history.scrollHeight;
     });
     committed=true;
+    question.dataset.provisional = preview.dataset.provisional = "";
     preview.removeAttribute("aria-busy");
     el("prompt").value="";
     state.retry=null;
     if (answer.omitted_history_turns) notice("本次回答少带入了 "+answer.omitted_history_turns+" 轮较早对话，历史记录已保留。");
+    await syncMessages(id, state.epoch);
     await list();
     const current=state.sessions.find(session => session.id === id);
     if (current && state.session && state.session.id === id) {
