@@ -24,6 +24,7 @@ def verify(tab, accounts, token, url):
     tab.wait("el('fork-dialog').open && !state.busy && document.activeElement===el('fork-model')")
     assert tab.js("Array.from(el('fork-model').options, o=>o.value)") == ["l1", "l2"]
     assert tab.js("el('fork-model').value") == "l2"
+    assert "Qwen3.5-9B" in tab.js("el('fork-model').selectedOptions[0].text")
     tab.wait("innerWidth===390 && document.documentElement.scrollWidth<=390 && "
              "el('fork-dialog').getBoundingClientRect().right<=390")
     if os.environ.get("QWEN_FORK_SCREENSHOT"):
