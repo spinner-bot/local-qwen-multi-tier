@@ -1,7 +1,7 @@
 """Backend token receipts and daily counters in one authenticated user's workspace."""
 import asyncio
 import json
-from datetime import date, timedelta
+from datetime import date
 
 from .sse import EventData
 
@@ -30,8 +30,8 @@ def record_completion(db, day, model, source, usage):
                 usage["prompt_tokens"] if usage else 0, usage["completion_tokens"] if usage else 0))
 
 
-def usage_report(db, today: date, days: int):
-    start = (today - timedelta(days=days-1)).isoformat()
+def usage_report(db, through: date, days: int):
+    start = date.fromordinal(max(1, through.toordinal()-days+1)).isoformat()
     fields = ("requests","reported_requests","prompt_tokens","completion_tokens","total_tokens")
     totals = dict.fromkeys(fields,0)
     models = []
@@ -39,13 +39,13 @@ def usage_report(db, today: date, days: int):
                              SUM(reported_requests) AS reported_requests,SUM(prompt_tokens) AS prompt_tokens,
                              SUM(completion_tokens) AS completion_tokens FROM daily_usage
                              WHERE day BETWEEN ? AND ? GROUP BY model,source ORDER BY model,source""",
-                          (start,today.isoformat())):
+                          (start,through.isoformat())):
         item = dict(row)
         item["total_tokens"] = item["prompt_tokens"] + item["completion_tokens"]
         for key in fields:
             totals[key] += item[key]
         models.append(item)
-    return {"from_date":start,"through_date":today.isoformat(),"timezone":"UTC","totals":totals,"by_model":models}
+    return {"from_date":start,"through_date":through.isoformat(),"timezone":"UTC","totals":totals,"by_model":models}
 
 def record_json_response(data, record):
     try:
