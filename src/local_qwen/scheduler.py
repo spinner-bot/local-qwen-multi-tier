@@ -31,8 +31,9 @@ class Scheduler:
                 "idle_seconds": self.idle}
 
     @asynccontextmanager
-    async def lease(self, user, tier):
-        if self.counts[user] >= self.per_user or sum(self.counts.values()) >= self.total:
+    async def lease(self, user, tier, *, limit=None):
+        user_limit = self.per_user if limit is None else limit
+        if self.counts[user] >= user_limit or sum(self.counts.values()) >= self.total:
             raise Capacity("请求已达并发上限，请稍后重试")
         self.counts[user] += 1
         try:
