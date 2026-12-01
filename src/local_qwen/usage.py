@@ -3,7 +3,6 @@ import asyncio
 import json
 from datetime import date, timedelta
 
-
 from .sse import EventData
 
 
@@ -53,7 +52,10 @@ def record_json_response(data, record):
         event = json.loads(data)
     except (ValueError, RecursionError):
         return
-    if isinstance(event, dict) and not event.get("error") and isinstance(event.get("choices"), list) and event["choices"]:
+    if not isinstance(event, dict) or "error" in event:
+        return
+    choices = event.get("choices")
+    if isinstance(choices, list) and any(isinstance(c, dict) and isinstance(c.get("message"), dict) for c in choices):
         record(token_usage(event.get("usage")))
 
 
@@ -81,6 +83,6 @@ async def observe_api_stream(upstream, record):
                 choices = event.get("choices")
                 if isinstance(choices, list) and any(isinstance(c, dict) and c.get("finish_reason") for c in choices):
                     finished = True
-                if event.get("usage") is not None:
+                if finished and event.get("usage") is not None:
                     usage = token_usage(event["usage"])
         yield chunk
