@@ -11,14 +11,15 @@ from .artifact_audit import INDEX, audit_model_dir
 from .artifacts import verify_model_dir
 
 
-def verified(directory):
+def inspect_snapshot(directory):
     report = audit_model_dir(directory, require_marker=False)
     for error in report["errors"]:
         print(error, flush=True)
     for item in report["files"]:
         if item["status"] != "verified":
             print(item["name"], item["status"], item.get("detail", ""), flush=True)
-    return report["verified"]
+    print(f"摘要核验读取 {report['bytes_read']} 字节，索引分片 {report['indexed_shards']} 个", flush=True)
+    return report
 
 
 def prepare(args, directory_fd):
@@ -31,7 +32,7 @@ def prepare(args, directory_fd):
 
     # An interrupted preparation can leave a complete snapshot without its marker.
     metadata = directory / ".cache" / "huggingface" / "download" / (INDEX + ".metadata")
-    if metadata.is_file() and verified(directory):
+    if metadata.is_file() and inspect_snapshot(directory)["verified"]:
         if not marker.is_file():
             marker.touch(exist_ok=False)
         print(f"{args.tier} 已离线核对摘要，本地就绪", flush=True)
@@ -43,11 +44,33 @@ def prepare(args, directory_fd):
         print(f"{args.tier} 所在卷剩余 {free_gib} GiB，准备下载需要 {args.size_gib*2} GiB", flush=True)
         return False
     print(f"{args.tier} 开始或继续下载 {args.repo} 到 {directory}", flush=True)
-    command = [args.hub, "download", args.repo, "--local-dir", str(directory), "--max-workers", "4"]
-    if subprocess.run(command, pass_fds=(directory_fd,)).returncode:
+    command = [args.hub, "download", "--local-dir", str(directory), "--max-workers", "4"]
+    def download(options, files=()):
+        # Keep the directory lock alive in the child even if the supervisor exits.
+        return subprocess.run([*command, *options, "--", args.repo, *files],
+                              pass_fds=(directory_fd,)).returncode == 0
+
+    if not download(["--exclude", ".download_complete"]):
         print(f"{args.tier} 下载失败，已有分片保留，可重跑续传", flush=True)
         return False
-    if not verified(directory):
+    report = inspect_snapshot(directory)
+    attempted = set()
+    # A hub cache hit may reuse a locally damaged file. Recover the index first
+    # so that subsequent file selections always come from its verified contents.
+    while not report["verified"] and report["revision"]:
+        if any(item["status"] == "changed" for item in report["files"]):
+            break
+        broken = {item["name"] for item in report["files"] if item["status"] == "mismatch"}
+        if INDEX in broken:
+            broken = {INDEX}
+        if not broken or broken & attempted:
+            break
+        attempted.update(broken)
+        print(f"{args.tier} 在同一版本重取摘要不符的文件：{', '.join(sorted(broken))}", flush=True)
+        if not download(["--revision", report["revision"], "--force-download"], sorted(broken)):
+            return False
+        report = inspect_snapshot(directory)
+    if not report["verified"]:
         print(f"{args.tier} 下载后的内容未通过摘要核验，尚未就绪", flush=True)
         return False
     marker.touch(exist_ok=False)
