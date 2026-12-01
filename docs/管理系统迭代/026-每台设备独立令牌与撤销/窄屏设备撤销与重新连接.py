@@ -58,6 +58,7 @@ def verify(tab, accounts, primary, url):
     tab.js("window.resumeSearch()")
     tab.wait("!state.busy && !state.token && !el('sessions').children.length && !el('messages').children.length")
     assert tab.js("el('runtime').textContent==='' && !el('memories').children.length && el('token').value===''")
+    tab.wait("document.activeElement===el('token')")
     capture("QWEN_RECONNECT_SCREENSHOT")
     assert remote(office,"rename",sid,"设备交接记录") == "设备交接记录"
     replacement = admin("rotate","值班平板")
