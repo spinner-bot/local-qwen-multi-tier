@@ -26,6 +26,7 @@ class Account:
     name: str
     models: tuple[str, ...] | None = None
     concurrency: int = 4
+    device: str | None = None
 
     def permits(self, tier: str) -> bool:
         return self.models is None or tier in self.models
@@ -43,6 +44,13 @@ class Accounts:
                 digest TEXT UNIQUE)""")
             db.execute("""CREATE TABLE IF NOT EXISTS policies (
                 account_id TEXT PRIMARY KEY, models TEXT, concurrency INTEGER NOT NULL DEFAULT 4)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS device_tokens (
+                account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+                label TEXT NOT NULL, digest TEXT UNIQUE, PRIMARY KEY(account_id,label))""")
+            # Also applies to legacy administrator commands updating the primary credential directly.
+            db.execute("""CREATE TRIGGER IF NOT EXISTS invalidate_device_tokens
+                AFTER UPDATE OF digest ON accounts WHEN OLD.digest IS NOT NEW.digest
+                BEGIN UPDATE device_tokens SET digest=NULL WHERE account_id=NEW.id AND digest IS NOT NULL; END""")
         self.path.chmod(0o600)
 
     def issue(self, name: str, *, rotate: bool = False) -> str:
@@ -66,15 +74,54 @@ class Accounts:
             return bool(db.execute("UPDATE accounts SET digest=NULL WHERE name=? AND digest IS NOT NULL",
                                    (name,)).rowcount)
 
+    def issue_device(self, name: str, label: str, *, rotate: bool = False) -> str:
+        if label != label.strip() or not re.fullmatch(r"[\w .-]{1,64}", label):
+            raise ValueError("设备名限 1–64 个字母、数字、点、连字符、下划线或内部空格")
+        token = "qwd_" + secrets.token_urlsafe(32)
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT id FROM accounts WHERE name=? AND digest IS NOT NULL", (name,)).fetchone()
+            if row is None:
+                raise ValueError("用户不存在或已撤销，请先启用账号")
+            if rotate:
+                changed = db.execute("UPDATE device_tokens SET digest=? WHERE account_id=? AND label=?",
+                                     (digest, row[0], label))
+                if not changed.rowcount:
+                    raise ValueError("设备不存在")
+            else:
+                created = db.execute("""INSERT INTO device_tokens(account_id,label,digest) VALUES (?,?,?)
+                                        ON CONFLICT(account_id,label) DO NOTHING""", (row[0], label, digest))
+                if not created.rowcount:
+                    raise ValueError("设备名已存在，可使用 device rotate 换发")
+        return token
+
+    def revoke_device(self, name: str, label: str) -> bool:
+        with closing(sqlite3.connect(self.path)) as db, db:
+            return bool(db.execute("""UPDATE device_tokens SET digest=NULL WHERE label=? AND digest IS NOT NULL
+                                      AND account_id=(SELECT id FROM accounts WHERE name=?)""",
+                                   (label, name)).rowcount)
+
+    def list_devices(self, name: str):
+        with closing(sqlite3.connect(self.path)) as db:
+            rows = db.execute("""SELECT d.label, d.digest IS NOT NULL FROM accounts a
+                                 LEFT JOIN device_tokens d ON d.account_id=a.id
+                                 WHERE a.name=? ORDER BY d.label""", (name,)).fetchall()
+        if not rows:
+            raise ValueError("用户不存在")
+        return [{"label":label, "enabled":bool(enabled)} for label,enabled in rows if label is not None]
+
     def lookup(self, token: str) -> Account | None:
         digest = hashlib.sha256(token.encode()).hexdigest()
         with closing(sqlite3.connect(self.path)) as db:
-            row = db.execute("""SELECT a.id,a.name,p.models,COALESCE(p.concurrency,4)
-                FROM accounts a LEFT JOIN policies p ON p.account_id=a.id WHERE a.digest=?""",
-                (digest,)).fetchone()
+            row = db.execute("""SELECT a.id,a.name,p.models,COALESCE(p.concurrency,4),k.label
+                FROM (SELECT id AS owner,NULL AS label FROM accounts WHERE digest=?
+                      UNION ALL SELECT account_id,label FROM device_tokens WHERE digest=?) k
+                JOIN accounts a ON a.id=k.owner LEFT JOIN policies p ON p.account_id=a.id
+                WHERE a.digest IS NOT NULL""", (digest, digest)).fetchone()
         if row is None:
             return None
-        return Account(row[0], row[1], tuple(json.loads(row[2])) if row[2] is not None else None, row[3])
+        return Account(row[0], row[1], tuple(json.loads(row[2])) if row[2] is not None else None, row[3], row[4])
 
     def configure(self, name: str, *, models: str | None = None, limit: int | None = None):
         if models is None and limit is None:
