@@ -35,7 +35,10 @@ def print_usage(report):
             state += f"（{reasons[row['reason']]}）"
         counts = [row["totals"][key] for key in fields] if "totals" in row else ["—"] * len(fields)
         print(row["name"], "启用" if row["enabled"] else "已撤销", state, *counts, sep="\t")
-    print("可统计账号小计", *(report["totals"][key] for key in fields), sep="\t")
+    if report["coverage"]["ready"]:
+        print("可统计账号小计", "", "", *(report["totals"][key] for key in fields), sep="\t")
+    else:
+        print("本次范围内没有可统计的账号。")
     if report["by_model"]:
         print("模型", "入口", *header, sep="\t")
         for row in report["by_model"]:
