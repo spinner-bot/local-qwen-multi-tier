@@ -1,8 +1,9 @@
+import asyncio
 import hashlib
 import json
 import re
 import tempfile
-from contextlib import AsyncExitStack, ExitStack
+from contextlib import AsyncExitStack, ExitStack, contextmanager
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
@@ -49,6 +50,32 @@ class Memory(BaseModel):
 def workspace_router(accounts, identity, open_completion, tiers):
     router = APIRouter(prefix="/api")
     writing = set()
+
+    @contextmanager
+    def claim(key):
+        if key in writing:
+            raise HTTPException(409, "此会话正在写入")
+        writing.add(key)
+        pending = None
+
+        async def persist(method, *args):
+            nonlocal pending
+            pending = asyncio.create_task(asyncio.to_thread(method, *args))
+            return await asyncio.shield(pending)
+
+        def release(task):
+            writing.discard(key)
+            if task is not None and not task.cancelled():
+                task.exception()  # Also retrieve failures after a client disconnects.
+
+        try:
+            yield persist
+        finally:
+            # An already-started SQLite transaction can outlive its HTTP client.
+            if pending is not None and not pending.done():
+                pending.add_done_callback(release)
+            else:
+                release(pending)
 
     def space(user=Depends(identity)):
         return accounts.workspace(user)
@@ -134,10 +161,9 @@ def workspace_router(accounts, identity, open_completion, tiers):
 
     @router.delete("/sessions/{sid}", status_code=204)
     async def remove(sid: str, user=Depends(identity), store=Depends(space)):
-        if (user.id, sid) in writing:
-            raise HTTPException(409, "此对话正在生成")
-        if not store.delete_session(sid):
-            raise HTTPException(404, "会话不存在")
+        with claim((user.id, sid)) as persist:
+            if not await persist(store.delete_session, sid):
+                raise HTTPException(404, "会话不存在")
 
     @router.post("/sessions/{sid}/turns", responses={200: {"content": {NDJSON: {}}}})
     async def turn(sid: str, body: Turn, user=Depends(identity), store=Depends(space),
@@ -156,11 +182,8 @@ def workspace_router(accounts, identity, open_completion, tiers):
                 return {"role":"assistant", "content":receipt["content"],
                         "omitted_history_turns":receipt["omitted_turns"]}
         key = user.id, sid
-        if key in writing:
-            raise HTTPException(409, "此对话正在生成")
         async with AsyncExitStack() as resources:
-            writing.add(key)
-            resources.callback(writing.discard, key)
+            persist = resources.enter_context(claim(key))
             notes = {x["key"]: x["value"] for x in store.memories()}
             if session["project"]:
                 notes.update({x["key"]: x["value"] for x in store.memories(session["project"])})
@@ -179,14 +202,14 @@ def workspace_router(accounts, identity, open_completion, tiers):
                                   fingerprint=fingerprint, omitted_turns=omitted)
 
             if streaming:
-                return OwnedStream(stream_turn(upstream, save, omitted), resources.pop_all(), media_type=NDJSON)
+                return OwnedStream(stream_turn(upstream, save, omitted, persist=persist), resources.pop_all(), media_type=NDJSON)
             try:
                 answer = json.loads(await upstream.aread())["choices"][0]["message"]["content"]
                 if not isinstance(answer, str) or not answer.strip():
                     raise ValueError("empty")
             except (ValueError, TypeError, KeyError, IndexError):
                 raise HTTPException(502, "模型返回了空白或无效回答")
-            save(answer)
+            await persist(save, answer)
             return {"role":"assistant","content":answer,
                     "omitted_history_turns":omitted}
 
