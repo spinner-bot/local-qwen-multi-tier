@@ -1,0 +1,3 @@
+真实 4B 普通、流式工作区问答逐条对照 tokenizer 输入和生成输出序列，输入/输出 token [(32, 4), (52, 5)] ；跨设备重放未新增生成。
+真实 9B 原生普通和请求用量的 SSE 均与 token 序列一致。第三次原生 SSE 沿用调用方选项，归入缺回执。乙的汇总 {'requests': 3, 'reported_requests': 2, 'prompt_tokens': 32, 'completion_tokens': 8, 'total_tokens': 40}
+分支继承原回答回执，删除源会话后总量保持。异位恢复并换发凭据，双方个人统计和历史逐项一致。
