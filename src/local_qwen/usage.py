@@ -60,8 +60,8 @@ def record_json_response(data, record):
 
 
 async def observe_api_stream(upstream, record):
-    # Forward every byte. Accounting examines complete SSE events with bounded temporary storage.
-    events = EventData(max_event_bytes=1024*1024)
+    # Forward every byte. Inspect one SSE event at a time without accumulating the response.
+    events = EventData()
     finished = failed = done = False
     usage = None
     async for chunk in upstream.aiter_bytes():
