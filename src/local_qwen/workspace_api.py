@@ -14,9 +14,11 @@ from starlette.responses import JSONResponse, StreamingResponse
 
 from .import_upload import received_upload, validate_upload
 from .memory_export import write_memories
+from .memory_import import InvalidMemoryFile, staged_memories
+from .memory_restore import ReviewChanged, RestoreCapacity, RestoreConflict, SCOPE_LIMIT
 from .protocol import MAX_MESSAGE_CHARS, Completion
 from .store import (ForkConflict, ForkDeleted, ImportConflict, ImportDeleted, MemoryChanged, MemoryFull,
-                    SessionChanged, TitleChanged, memory_revision)
+                    SessionChanged, TitleChanged, memory_revision, preview_memory_import)
 from .transcript import write_transcript
 from .transcript_import import InvalidTranscript, staged_transcript
 from .usage import token_usage
@@ -328,6 +330,36 @@ def workspace_router(accounts, identity, open_completion, tiers, *, import_max_b
             await persist(save, answer, reason, measured)
             return {"role":"assistant","content":answer, **turn_metadata(omitted, reason, context, measured)}
 
+    @router.post("/memories/import",
+                 openapi_extra={"requestBody": {"required": True, "content": {"application/json": {"schema": {"type": "object"}}}}})
+    async def import_memories(request: Request, response: Response, mode: Literal["preview", "apply"] = "preview",
+                              revision: str | None = Query(None, pattern=r"^[0-9a-f]{64}$"),
+                              request_key: RequestKey = "", user=Depends(identity)):
+        detail = validate_upload(request, import_max_bytes, "记忆")
+        if mode == "apply" and (not revision or not request_key):
+            raise HTTPException(422, "确认恢复需要预览 revision 和 Idempotency-Key")
+        def process(source, digest):
+            with staged_memories(source) as staged:
+                identity(request)
+                if mode == "preview":
+                    result = preview_memory_import(accounts.workspace_path(user), staged, user.id, digest)
+                    identity(request)
+                    return result
+                return accounts.workspace(user).restore_memories(staged, user.id, digest, revision, request_key,
+                                                               lambda: identity(request))
+
+        async with received_upload(request, import_max_bytes, detail) as (source, digest):
+            try:
+                result = await run_in_threadpool(process, source, digest)
+            except InvalidMemoryFile as exc:
+                raise HTTPException(422, str(exc)) from None
+            except ReviewChanged as exc:
+                raise HTTPException(412, str(exc)) from None
+            except (RestoreCapacity, RestoreConflict) as exc:
+                raise HTTPException(409, str(exc)) from None
+        response.headers["Cache-Control"] = "private, no-store"
+        return result
+
     @router.get("/memories/export", response_class=StreamingResponse,
                 responses={200: {"content": {"application/json": {"schema": {"type": "object"}}}}})
     def export_memories(store=Depends(space)):
@@ -341,7 +373,7 @@ def workspace_router(accounts, identity, open_completion, tiers, *, import_max_b
     @router.put("/memories")
     def save(body: Memory, expected: ExpectedRevision = None, store=Depends(space)):
         try:
-            store.remember(body.key, body.value, body.project, expected=expected, limit=32)
+            store.remember(body.key, body.value, body.project, expected=expected, limit=SCOPE_LIMIT)
         except MemoryChanged as exc:
             raise HTTPException(412, str(exc)) from exc
         except MemoryFull as exc:
