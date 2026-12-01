@@ -7,6 +7,7 @@ import stat
 import uuid
 from contextlib import closing, contextmanager
 from datetime import date, datetime, timezone
+from itertools import chain
 from pathlib import Path
 from typing import Iterator
 
@@ -449,6 +450,16 @@ class ConversationStore:
                                        (project, key)).rowcount)
             cursor = db.execute("DELETE FROM memories WHERE key = ?", (key,))
         return cursor.rowcount > 0
+
+    @contextmanager
+    def memory_snapshot(self):
+        """Iterate all explicit memories in one committed snapshot, including projects without sessions."""
+        with closing(readonly(self.path)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("BEGIN")
+            personal = db.execute("SELECT '' AS project, key, value FROM memories ORDER BY key")
+            projects = db.execute("SELECT project, key, value FROM project_memories ORDER BY project, key")
+            yield map(dict, chain(personal, projects))
 
     def memories(self, project: str = "") -> list[dict[str, str]]:
         with self._connect() as db:
