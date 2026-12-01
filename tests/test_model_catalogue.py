@@ -44,7 +44,7 @@ esac
             root = Path(tmp)
             pidfile = root / "pid"
             fake = root / "nvidia-smi"
-            fake.write_text("#!/bin/sh\necho $ > \"$GPU_PROBE_PID\"\nexec sleep 60\n")
+            fake.write_text("#!/bin/sh\necho $$ > \"$GPU_PROBE_PID\"\nexec sleep 60\n")
             fake.chmod(0o700)
             env = {"PATH": tmp + ":" + os.environ["PATH"], "GPU_PROBE_PID": str(pidfile),
                    "QWEN_GPU_LEASE_DIR": tmp}
