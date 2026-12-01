@@ -222,7 +222,44 @@ def check_models(args, api):
     return 1 if counts["failed"] else (3 if counts["deferred"] else 0)
 
 
+def stream_turn(api, path, text, key, display):
+    parts = []
+    try:
+        with api.open(path, "POST", {"content":text}, key, accept="application/x-ndjson") as response:
+            if response.headers.get_content_type() != "application/x-ndjson":
+                raise ValueError("未收到会话增量响应")
+            for line in response:
+                if not line.endswith(b"\n"):
+                    raise ValueError("会话响应的最后一行不完整")
+                event = json.loads(line.decode("utf-8"))
+                if not isinstance(event, dict):
+                    raise ValueError("会话响应格式无效")
+                kind = event.get("type")
+                if kind == "done":
+                    omitted = event.get("omitted_history_turns")
+                    answer = "".join(parts)
+                    if type(omitted) is not int or omitted < 0 or not answer.strip():
+                        raise ValueError("会话提交回执无效")
+                    return {"role":"assistant", "content":answer, "omitted_history_turns":omitted}
+                if kind == "error":
+                    raise ValueError(event.get("detail") or "服务器未确认本轮回答")
+                if kind != "delta" or not isinstance(event.get("text"), str):
+                    raise ValueError("未识别的会话增量")
+                fragment = event["text"]
+                if fragment:
+                    parts.append(fragment)
+                    if display:
+                        print(fragment, end="", flush=True)
+    finally:
+        if display and parts and not parts[-1].endswith("\n"):
+            print(flush=True)
+    raise ValueError("连接已关闭，未收到本轮提交回执")
+
+
 def conversation(args, api):
+    stream = args.stream
+    if stream is None:
+        stream = args.prompt is None and not args.json and sys.stdin.isatty() and sys.stdout.isatty()
     if args.request_key and (not args.session or args.prompt is None):
         raise ValueError("--request-key 需要 --session 和 --prompt")
     if args.session:
@@ -236,21 +273,29 @@ def conversation(args, api):
         path = "/api/sessions/"+session["id"]
     print("会话 "+session["id"], file=sys.stderr)
     while True:
-        text = args.prompt if args.prompt is not None else input("你> ")
+        if args.prompt is None:
+            print("你> ", end="", file=sys.stderr if args.json else sys.stdout, flush=True)
+            text = input()
+        else:
+            text = args.prompt
         if args.prompt is None and text.strip() == "/exit":
             return
         if text.strip():
             key = args.request_key or uuid.uuid4().hex
             try:
-                reply = api.call(path+"/turns","POST",{"content":text},key)
-            except (ValueError, OSError, KeyboardInterrupt) as exc:
-                print("重试同一问题可复用 --session "+session["id"]+" --request-key "+key, file=sys.stderr)
-                raise exc
+                if stream:
+                    reply = stream_turn(api, path+"/turns", text, key, display=not args.json)
+                else:
+                    reply = api.call(path+"/turns","POST",{"content":text},key)
+            except (ValueError, OSError, HTTPException, KeyboardInterrupt):
+                print("用原问题作为 --prompt 重试，可复用 --session "+session["id"]+" --request-key "+key,
+                      file=sys.stderr)
+                raise
             if reply.get("omitted_history_turns"):
                 print("本次少带入的历史轮数", reply["omitted_history_turns"], file=sys.stderr)
             if args.json:
                 emit({**reply,"session":session["id"],"request_key":key},True)
-            else:
+            elif not stream:
                 print(reply["content"])
         if args.prompt is not None:
             return
@@ -280,6 +325,10 @@ def main():
     chat.add_argument("--project",default="")
     chat.add_argument("--prompt")
     chat.add_argument("--request-key")
+    output = chat.add_mutually_exclusive_group()
+    output.add_argument("--stream", dest="stream", action="store_true", help="逐段接收服务器上的会话回答")
+    output.add_argument("--no-stream", dest="stream", action="store_false", help="等待完整回答后显示")
+    chat.set_defaults(stream=None)
     for cmd in ("memories","remember","forget"):
         mem = sub.add_parser(cmd)
         mem.add_argument("--project",default="")
@@ -378,7 +427,7 @@ def main():
         return 0
     except KeyboardInterrupt:
         return 130
-    except (ValueError, OSError, URLError) as exc:
+    except (ValueError, OSError, HTTPException, URLError) as exc:
         print(str(exc),file=sys.stderr)
         return 1
     return 0
