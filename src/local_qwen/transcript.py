@@ -25,6 +25,9 @@ def write_transcript(output, session, messages, file_format):
                 who += " · " + message["origin_tier"].upper()
             if message.get("finish_reason") == "length":
                 who += " · 达到输出上限"
+            context = message.get("history_context")
+            if context and context["included_turns"] < context["total_turns"]:
+                who += f" · 带入历史 {context['included_turns']}/{context['total_turns']} 轮"
             put(f"\n[{who} · {message['created_at']}]\n{message['content']}\n")
     else:
         raise ValueError("未知导出格式")
