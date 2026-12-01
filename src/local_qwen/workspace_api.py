@@ -4,6 +4,7 @@ import json
 import re
 import tempfile
 from contextlib import AsyncExitStack, ExitStack, contextmanager
+from datetime import date
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
@@ -125,9 +126,10 @@ def workspace_router(accounts, identity, open_completion, tiers, *, import_max_b
         return store.search_sessions(q, limit, offset, project)
 
     @router.get("/usage")
-    def usage(response: Response, days: int = Query(30, ge=1, le=365), store=Depends(space)):
+    def usage(response: Response, days: int = Query(30, ge=1, le=365), through: date | None = None,
+              store=Depends(space)):
         response.headers["Cache-Control"] = "private, no-store"
-        return store.personal_usage(days)
+        return store.personal_usage(days, through)
 
     @router.get("/projects")
     def projects(response: Response, limit: int = Query(100, ge=1, le=200),
