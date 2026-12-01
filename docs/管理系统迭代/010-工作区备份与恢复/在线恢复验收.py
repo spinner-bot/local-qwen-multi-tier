@@ -63,7 +63,9 @@ def main():
         archive = root / "workspace.zip"
         with gateway(env) as live:
             live.headers["Authorization"] = "Bearer " + old
-            live.put("/api/memories", json={"project":"迁移", "key":"用户代号", "value":"琥珀"}).raise_for_status()
+            saved = live.put("/api/memories", json={"project":"迁移", "key":"用户代号", "value":"琥珀"})
+            saved.raise_for_status()
+            revision = saved.json()["revision"]
             session = live.post("/api/sessions", json={"model":"l1", "project":"迁移"})
             session.raise_for_status()
             route = "/api/sessions/" + session.json()["id"]
@@ -83,7 +85,8 @@ def main():
             recovered.headers["Authorization"] = "Bearer " + command(env, "rotate", "验收")
             assert recovered.get("/api/status").json()["user_limit"] == 2
             assert [m["id"] for m in recovered.get("/v1/models").json()["data"]] == ["l1"]
-            assert recovered.get("/api/memories", params={"project":"迁移"}).json()[0]["value"] == "琥珀"
+            restored_note = recovered.get("/api/memories", params={"project":"迁移"}).json()[0]
+            assert restored_note["value"] == "琥珀" and restored_note["revision"] == revision
             replay = recovered.post(route+"/turns", headers=key, json=prompt)
             assert replay.json() == before.json()
             assert len(recovered.get(route).json()["messages"]) == 2
@@ -94,6 +97,18 @@ def main():
             assert len(recovered.get(route).json()["messages"]) == 4
             print("恢复后旧令牌返回 401，新令牌拥有原权限，历史幂等重放未加载模型")
             print("恢复后 L1 CPU 续聊",repr(later.json()["content"]),"会话共两轮")
+            condition = {"X-Memory-Revision":revision}
+            change = {"project":"迁移", "key":"用户代号", "value":"海蓝"}
+            updated = recovered.put("/api/memories", headers=condition, json=change)
+            updated.raise_for_status()
+            assert updated.json()["revision"] != revision
+            assert recovered.put("/api/memories", headers=condition, json={**change, "value":"旧草稿"}).status_code == 412
+            fresh = recovered.post("/api/sessions", json={"model":"l1", "project":"迁移"})
+            fresh.raise_for_status()
+            answer = recovered.post("/api/sessions/"+fresh.json()["id"]+"/turns", json=prompt)
+            answer.raise_for_status()
+            assert "海蓝" in answer.json()["content"]
+            print("恢复保留内容版本，过期修改返回 412，新会话 L1 CPU 从更新后的项目记忆回答",repr(answer.json()["content"]))
         print("源网关和恢复网关均已退出，测试端口均已释放")
 
 
