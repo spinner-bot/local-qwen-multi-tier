@@ -36,6 +36,7 @@ function logout(reason="") {
   notice("");
   el("runtime").textContent = "";
   resetExport();
+  resetMemoryExport();
   resetImport();
   projectPage = [];
   projectSequence++;
@@ -831,6 +832,38 @@ async function saveDownload(response, filename, signal) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 }
+let memoryExportController = null;
+function resetMemoryExport() {
+  memoryExportController?.abort();
+  memoryExportController = null;
+  el("export-memories").removeAttribute("aria-busy");
+  el("export-memories").textContent = "导出全部记忆 (.json)";
+}
+el("export-memories").onclick = async () => {
+  if (!state.token || memoryExportController) return;
+  const controller = new AbortController();
+  memoryExportController = controller;
+  const button = el("export-memories");
+  button.setAttribute("aria-busy", "true");
+  button.textContent = "正在导出记忆…";
+  try {
+    const response = await request("/api/memories/export", "GET", undefined, controller.signal);
+    if (response.headers.get("Content-Type")?.split(";")[0].trim() !== "application/json") {
+      throw new Error("网关未返回记忆 JSON 文件");
+    }
+    await saveDownload(response, "qwen-memories.json", controller.signal);
+  } catch (error) {
+    if (!controller.signal.aborted && !(error instanceof LoginChanged)) {
+      notice(error.status === 404 ? "当前网关不支持完整记忆导出，请升级网关" : error.message);
+    }
+  } finally {
+    if (memoryExportController === controller) {
+      memoryExportController = null;
+      button.removeAttribute("aria-busy");
+      button.textContent = "导出全部记忆 (.json)";
+    }
+  }
+};
 let exportController = null;
 function resetExport() {
   if (exportController) exportController.abort();
