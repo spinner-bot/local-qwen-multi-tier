@@ -312,15 +312,19 @@ def export_session(api, args):
     with api.open(path, accept=media) as source:
         if source.status != 200 or source.headers.get_content_type() != media:
             raise ValueError("服务器未返回所选会话文件格式")
-        length = source.headers.get("Content-Length", "")
-        if not length.isdigit() or source.headers.get("Content-Encoding", "identity") != "identity":
-            raise ValueError("无法核对会话下载长度")
+        if source.headers.get("Content-Encoding", "identity").lower() != "identity":
+            raise ValueError("服务器返回了未请求的下载编码")
+        length = source.headers.get("Content-Length")
+        if length is None and not source.chunked:
+            raise ValueError("响应缺少文件长度或分块传输边界")
+        expected = int(length) if length is not None else None
+
         def copy_to(output):
             total = 0
             for block in iter(lambda: source.read(128 * 1024), b""):
                 output.write(block)
                 total += len(block)
-            if total != int(length):
+            if expected is not None and total != expected:
                 raise ValueError("会话文件下载不完整")
         if dest is None:
             copy_to(sys.stdout.buffer)
