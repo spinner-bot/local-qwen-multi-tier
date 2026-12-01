@@ -24,6 +24,7 @@ scripts/qwen-manager serve
 ```bash
 scripts/qwen-remote models
 scripts/qwen-remote status
+scripts/qwen-remote status --session <会话ID>
 scripts/qwen-remote chat --model l2 --project 研发
 scripts/qwen-remote sessions
 scripts/qwen-remote sessions --search '误差系数'
@@ -49,6 +50,10 @@ scripts/qwen-remote remember --project 研发 术语 '本项目对该术语的�
 打开会话时，网页先读取最近 40 条消息。「更早消息」可以往前翻。点击正文搜索结果会定位并高亮原文，可以查看较新消息或直接回到最新。翻页保留当前草稿，从旧记录发送消息会回到最近的对话。
 
 其他客户端可调用 `GET /api/sessions/{id}/history`。默认取最新一页，`limit` 范围为 1–200。`before` 或 `after` 读取指定消息之前或之后的一页，`through` 读取截至指定消息的记录并包含该消息。一次使用一个游标，值为当前会话的消息 ID。页面中的消息始终按时间升序，`has_older` 和 `has_newer` 表示两端是否还有记录。正文搜索结果的 `match_id` 可直接作为 `through` 使用。
+
+同一账号在其他终端发言后，前台网页每 5 秒检查当前会话的最新提交。正在追读时会补上新问答，阅读较早记录时可以用「回到最新」查看新增内容。切换设备发言、翻页和同步都保留网页里的未发送草稿。如果另一端删除了会话，网页会清除旧历史，草稿可以带到新建会话中发送。
+
+程序可通过 `GET /api/status?session_id=<会话ID>` 读取 `session.id`、`title` 和 `latest_id`。空会话的编号为 0，账号无法访问的会话返回 `session: null`。编号变化时用 `GET /api/sessions/{id}?after=<已读编号>&limit=40` 读取增量。远端脚本也可以运行 `qwen-remote --json status --session <会话ID>`。
 
 工作台会随生成显示回答。「停止等待」保留输入框中的问题，可以直接重发。已完成的问答会同步到其他终端。如果恰好在保存时断线，用相同请求键重试可取回服务器已经保存的回答。
 
