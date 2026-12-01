@@ -121,6 +121,7 @@ def main():
                 target = next(t for t in json.load(data) if t["type"] == "page")
             with connect(target["webSocketDebuggerUrl"],proxy=None) as ws:
                 tab = Tab(ws)
+                tab.call("Emulation.setDeviceMetricsOverride",width=1280,height=800,deviceScaleFactor=1,mobile=False)
                 tab.wait("document.readyState==='complete' && typeof state==='object'")
                 tab.submit("access",{"token":alice})
                 tab.wait("!document.getElementById('workspace').hidden")
@@ -133,6 +134,7 @@ def main():
                 assert tab.js("el('messages').lastChild.textContent === 'Qwen观测记录'")
                 key = tab.js("state.retry.key")
                 if os.environ.get("QWEN_STREAM_SCREENSHOT"):
+                    tab.wait("el('runtime').textContent.includes('l1')")
                     shot = tab.call("Page.captureScreenshot", format="png")
                     Path(os.environ["QWEN_STREAM_SCREENSHOT"]).write_bytes(base64.b64decode(shot["data"]))
                 route = "/api/sessions/" + tab.js("state.session.id")
@@ -172,7 +174,6 @@ def main():
                 tab.wait("document.querySelectorAll('.message').length===2 && !state.busy")
                 tab.js("el('scope').value='观测'; el('scope').dispatchEvent(new Event('change'))")
                 tab.wait("el('memories').textContent.includes('北站') && !state.busy")
-                tab.call("Emulation.setDeviceMetricsOverride",width=1280,height=800,deviceScaleFactor=1,mobile=False)
                 if os.environ.get("QWEN_SCREENSHOT"):
                     shot = tab.call("Page.captureScreenshot",format="png")
                     Path(os.environ["QWEN_SCREENSHOT"]).write_bytes(base64.b64decode(shot["data"]))
