@@ -26,6 +26,17 @@ tier = sys.argv[sys.argv.index("--served-model-name") + 1]
 port = int(sys.argv[sys.argv.index("--port") + 1])
 tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True)
 model = AutoModelForImageTextToText.from_pretrained(path, dtype="auto", local_files_only=True).eval()
+def token_receipt(inputs, ids):
+    path = os.environ.get("QWEN_TEST_CPU_TOKEN_TRACE")
+    if not path:
+        return {}
+    prompt = inputs["input_ids"].shape[1]
+    usage = {"prompt_tokens":prompt, "completion_tokens":ids.shape[1]-prompt, "total_tokens":ids.shape[1]}
+    with open(path, "a", encoding="utf-8") as file:
+        file.write(json.dumps({"model":tier, "input_ids":inputs["input_ids"][0].tolist(),
+                               "output_ids":ids[0,prompt:].tolist()})+"\n")
+    return {"usage":usage}
+
 def finish_reason(ids):
     eos = model.generation_config.eos_token_id
     stop_ids = eos if isinstance(eos, list) else [eos]
@@ -66,13 +77,19 @@ class Handler(BaseHTTPRequestHandler):
                 ids = model.generate(**inputs, max_new_tokens=min(data.get("max_tokens", 12), 12),
                                      do_sample=False, streamer=AnswerStream(self.wfile))
             finished = {"model":tier, "choices":[{"delta":{},"finish_reason":finish_reason(ids)}]}
-            self.wfile.write(("data: " + json.dumps(finished) + "\n\ndata: [DONE]\n\n").encode())
+            self.wfile.write(("data: " + json.dumps(finished) + "\n\n").encode())
+            measured = token_receipt(inputs, ids)
+            if measured and data.get("stream_options", {}).get("include_usage"):
+                event = {"model":tier, "choices":[], **measured}
+                self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
+            self.wfile.write(b"data: [DONE]\n\n")
             self.wfile.flush()
             return
         with torch.inference_mode():
             ids = model.generate(**inputs, max_new_tokens=min(data.get("max_tokens", 12), 12), do_sample=False)
         answer = tokenizer.decode(ids[0,inputs["input_ids"].shape[1]:], skip_special_tokens=True)
-        self.reply({"model":tier, "choices":[{"message":{"role":"assistant","content":answer},"finish_reason":finish_reason(ids)}]})
+        self.reply({"model":tier, **token_receipt(inputs, ids),
+                    "choices":[{"message":{"role":"assistant","content":answer},"finish_reason":finish_reason(ids)}]})
 HTTPServer(("127.0.0.1",port),Handler).serve_forever()
 '''
 
