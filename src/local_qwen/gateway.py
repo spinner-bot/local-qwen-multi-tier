@@ -2,11 +2,13 @@
 import asyncio
 import fcntl
 import uuid
+from pathlib import Path
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
 from .accounts import Accounts
 from .backend import Backend, Unavailable
@@ -109,4 +111,13 @@ def create_app(accounts=None, backend=None, *, idle=60, transport=None, backend_
         return response
 
     app.include_router(workspace_router(accounts, identity, forward, tiers))
+    assets = Path(__file__).with_name("web")
+    app.mount("/assets", StaticFiles(directory=assets), name="assets")
+
+    @app.get("/", include_in_schema=False)
+    async def index():
+        return FileResponse(assets / "index.html", headers={
+            "Cache-Control": "no-store",
+            "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+            "Referrer-Policy": "no-referrer"})
     return app
