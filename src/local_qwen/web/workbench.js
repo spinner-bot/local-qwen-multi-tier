@@ -1,6 +1,6 @@
 "use strict";
 const el = id => document.getElementById(id);
-const state = {token:"", session:null, sessions:[], busy:false, abort:null, timer:null, retry:null};
+const state = {token:"", session:null, sessions:[], query:"", busy:false, abort:null, timer:null, retry:null};
 let noticeTimer;
 
 function notice(message) {
@@ -12,15 +12,16 @@ function notice(message) {
 function logout() {
   clearInterval(state.timer);
   if (state.abort) state.abort.abort();
-  Object.assign(state, {token:"", session:null, sessions:[], retry:null});
+  Object.assign(state, {token:"", session:null, sessions:[], query:"", retry:null});
   el("workspace").hidden = el("logout").hidden = true;
   el("login").hidden = false;
   el("runtime").textContent = "";
   for (const id of ["messages","sessions","memories"]) el(id).replaceChildren();
-  for (const id of ["prompt","project","key","value","token"]) el(id).value = "";
+  for (const id of ["prompt","project","key","value","token","query"]) el(id).value = "";
   el("title").textContent = "选择或新建会话";
   el("context").textContent = "";
   el("compose").hidden = el("remove").hidden = true;
+  el("clear-search").hidden = el("no-matches").hidden = true;
   el("scope").replaceChildren(new Option("个人", ""));
   el("token").focus();
 }
@@ -74,15 +75,25 @@ async function refreshStatus() {
 function renderSessions() {
   el("sessions").replaceChildren(...state.sessions.map(s => {
     const item = button(s.title || ("新会话 · "+s.tier.toUpperCase()), () => openSession(s.id));
+    if (s.match_excerpt && s.match_excerpt !== s.title) {
+      const excerpt = document.createElement("small");
+      excerpt.textContent = s.match_excerpt;
+      item.append(excerpt);
+    }
     item.setAttribute("aria-current", String(!!state.session && s.id === state.session.id));
     return item;
   }));
 }
-async function list(append=false) {
-  const rows = await api("/api/sessions?limit=30&offset="+(append ? state.sessions.length : 0));
+async function list(append=false, query=state.query) {
+  const params = new URLSearchParams({limit:"30", offset:String(append ? state.sessions.length : 0)});
+  if (query) params.set("q", query);
+  const rows = await api("/api/sessions?" + params);
+  state.query = el("query").value = query;
   state.sessions = append ? state.sessions.concat(rows) : rows;
   renderSessions();
   el("more").hidden = rows.length < 30;
+  el("clear-search").hidden = !query;
+  el("no-matches").hidden = !query || state.sessions.length > 0;
 }
 function message(row) {
   const item = document.createElement("div");
@@ -149,8 +160,10 @@ form("access",async () => {
 el("logout").onclick=logout;
 form("create",async () => {
   const s=await api("/api/sessions","POST",{model:el("model").value,project:el("project").value.trim()});
-  await list(); await openSession(s.id);
+  await list(false, ""); await openSession(s.id);
 });
+form("search", () => list(false, el("query").value.trim()));
+el("clear-search").onclick = () => action(() => list(false, ""));
 el("more").onclick=() => action(() => list(true));
 el("scope").onchange=() => action(async () => {
   el("key").value=el("value").value=""; await listMemories();
