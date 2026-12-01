@@ -1,0 +1,5 @@
+当前账号有一条个人记忆、一条无会话项目的记忆。
+无参数 GET /api/memories 返回 1 条。
+GET /api/projects 返回 [] 。
+GET /api/memories/export 返回 404 。
+qwen-remote export-memories --help 退出码 2 。
