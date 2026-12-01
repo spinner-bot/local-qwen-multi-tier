@@ -155,6 +155,7 @@ class GatewayCheckSocket(unittest.TestCase):
                     rows = json.loads(partial.stdout)["results"]
                     self.assertEqual([r["status"] for r in rows], ["deferred","passed","failed","failed"])
                     self.assertEqual(len(rows[0]["checks"]), 1)
+                    self.assertTrue(all(c["request_id"] for r in rows for c in r["checks"]))
                     self.assertEqual([c["status"] for c in rows[2]["checks"]], ["passed","failed"])
                     self.assertEqual(rows[3]["checks"][0]["http_status"], 503)
                     self.assertEqual(check("l4").returncode, 3)
