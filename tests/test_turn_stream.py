@@ -48,9 +48,11 @@ class StreamEvents(unittest.IsolatedAsyncioTestCase):
                         + b'data: {"choices":[],\rdata: "usage":{}}\r\r' + DONE)
                 save = Mock()
                 frames = await self.read([bytes([byte]) for byte in wire], save)
-                self.assertEqual(frames, [{"type": "delta", "text": answer},
-                                          {"type": "done", "omitted_history_turns": 2}])
-                save.assert_called_once_with(answer)
+                expected = {"type": "done", "omitted_history_turns": 2}
+                if finish == "length":
+                    expected["finish_reason"] = finish
+                self.assertEqual(frames, [{"type": "delta", "text": answer}, expected])
+                save.assert_called_once_with(answer, finish)
 
     async def test_truncated_empty_invalid_or_failed_upstream_never_commits(self):
         for tail in ([DONE], [event(finish="stop")], [event(finish="content_filter"), DONE],
@@ -134,3 +136,56 @@ class StreamSessions(unittest.TestCase):
                 self.assertEqual(replay[0]["text"], "完整")
                 self.assertEqual(len(calls), 5)
                 self.assertEqual(len(store.history(sid)), 6)
+
+    def test_limited_turns_keep_the_same_reason_in_replays_forks_and_exports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            accounts = Accounts(Path(tmp))
+            alice = accounts.issue("alice")
+            bob = accounts.issue("bob")
+            calls = []
+
+            def backend(request):
+                body = json.loads(request.content)
+                calls.append(body)
+                reason = "length" if body["max_tokens"] == 1 else "stop"
+                if body["stream"]:
+                    return httpx.Response(200, stream=Chunks([event("甲", reason), DONE]))
+                return httpx.Response(200, json={"choices":[{"message":{"content":"甲"}, "finish_reason":reason}]})
+
+            with TestClient(create_app(accounts, FakeBackend(), transport=httpx.MockTransport(backend))) as c:
+                c.headers["Authorization"] = "Bearer " + alice
+                path = "/api/sessions/" + c.post("/api/sessions", json={"model":"l1"}).json()["id"]
+                body = {"content":"列十项", "max_tokens":1}
+                def ask(key, stream, payload):
+                    response = c.post(path+"/turns", headers={"Idempotency-Key":key,
+                                      "Accept": NDJSON if stream else "application/json"}, json=payload)
+                    response.raise_for_status()
+                    if stream:
+                        delta, done = [json.loads(line) for line in response.content.splitlines()]
+                        self.assertEqual(delta, {"type":"delta","text":"甲"})
+                        self.assertEqual(done["type"], "done")
+                        return done
+                    self.assertEqual(response.json()["content"], "甲")
+                    return response.json()
+                for index, stream in enumerate((False, True), start=1):
+                    key = f"limited-{index}"
+                    self.assertEqual(ask(key, stream, body)["finish_reason"], "length")
+                    self.assertEqual(ask(key, not stream, body)["finish_reason"], "length")
+                    conflict = c.post(path+"/turns", headers={"Idempotency-Key":key}, json={**body, "max_tokens":2})
+                    self.assertEqual(conflict.status_code, 409)
+                    self.assertEqual(len(calls), index)
+                for invalid in (0, 8193):
+                    self.assertEqual(c.post(path+"/turns", json={**body, "max_tokens":invalid}).status_code, 422)
+                self.assertNotIn("finish_reason", ask("normal", False, {**body, "max_tokens":8192}))
+                self.assertEqual([call["max_tokens"] for call in calls], [1,1,8192])
+                for item in calls[-1]["messages"]:
+                    self.assertEqual(set(item), {"role","content"})
+                branch = c.post(path+"/fork", json={"model":"l2"})
+                branch.raise_for_status()
+                for route in (path, "/api/sessions/"+branch.json()["id"]):
+                    rows = c.get(route+"/history").json()["messages"]
+                    self.assertEqual(rows, c.get(route).json()["messages"])
+                    self.assertEqual(rows, c.get(route+"/export?format=json").json()["messages"])
+                    self.assertEqual([r.get("finish_reason") for r in rows], [None,"length",None,"length",None,None])
+                    self.assertEqual(c.get(route+"/export").text.count("达到输出上限"), 2)
+                    self.assertEqual(c.get(route, headers={"Authorization":"Bearer "+bob}).status_code, 404)
