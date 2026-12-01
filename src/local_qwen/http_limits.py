@@ -43,8 +43,7 @@ class RequestLimits:
             return
         path = scope.get("path", "").rstrip("/")
         prefix = scope.get("root_path", "").rstrip("/")
-        if scope["method"] == "POST" and (path in IMPORT_PATHS or (prefix and path.startswith(prefix + "/")
-                                                                   and path[len(prefix):] in IMPORT_PATHS)):
+        if scope["method"] == "POST" and any(path in (route, prefix + route) for route in IMPORT_PATHS):
             # The import route authenticates before reading and bounds its own streamed upload.
             await self.app(scope, receive, send)
             return
