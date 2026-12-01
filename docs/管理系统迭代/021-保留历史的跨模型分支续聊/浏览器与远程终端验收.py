@@ -61,12 +61,15 @@ def verify(tab, accounts, token, url):
     assert store.history(source, 1000) == store.history(child, 1000)
     assert len(store.history(child, 1000)) == 144
     assert tab.js("el('messages').children.length") == 40
+    assert tab.js("el('messages').lastElementChild.querySelector('b').textContent") == "Qwen · L1"
     assert tab.js("Array.from(el('sessions').children, b=>b.textContent.slice(0,2)).sort()") == ["L1", "L2"]
     cli = [REPO_ROOT/"scripts/qwen-remote", "--url", url]
     env = {**os.environ, "QWEN_MANAGER_TOKEN":token}
     plain = subprocess.check_output([*cli, "fork", source, "--model", "L2", "--request-key", key],
                                     env=env, stderr=subprocess.PIPE, text=True).strip()
     assert plain == child and len(store.list_sessions()) == 2
+    visible = subprocess.check_output([*cli, "history", child], env=env, text=True)
+    assert "assistant · L1" in visible
     reply = subprocess.check_output([*cli, "--json", "chat", "--session", child, "--prompt", "终端续写"],
                                     env=env, stderr=subprocess.PIPE, text=True)
     assert json.loads(reply)["session"] == child
