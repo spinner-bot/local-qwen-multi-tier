@@ -6,6 +6,7 @@ import io
 import json
 import os
 import sys
+import tempfile
 import time
 import uuid
 from datetime import datetime, timezone
@@ -301,6 +302,39 @@ def conversation(args, api):
             return
 
 
+def export_session(api, args):
+    file_format = "json" if args.json else "txt"
+    media = "application/json" if args.json else "text/plain"
+    path = "/api/sessions/" + quote(args.session, safe="") + "/export?format=" + file_format
+    dest = args.output
+    if dest is not None and os.path.lexists(dest):
+        raise ValueError(f"导出目标已存在：{dest}")
+    with api.open(path, accept=media) as source:
+        if source.status != 200 or source.headers.get_content_type() != media:
+            raise ValueError("服务器未返回所选会话文件格式")
+        length = source.headers.get("Content-Length", "")
+        if not length.isdigit() or source.headers.get("Content-Encoding", "identity") != "identity":
+            raise ValueError("无法核对会话下载长度")
+        def copy_to(output):
+            total = 0
+            for block in iter(lambda: source.read(128 * 1024), b""):
+                output.write(block)
+                total += len(block)
+            if total != int(length):
+                raise ValueError("会话文件下载不完整")
+        if dest is None:
+            copy_to(sys.stdout.buffer)
+            return
+        with tempfile.TemporaryDirectory(prefix=".qwen-export-", dir=dest.parent) as staging:
+            with tempfile.NamedTemporaryFile(dir=staging, delete=False) as output:
+                copy_to(output)
+            if os.name == "nt":
+                os.rename(output.name, dest)  # Windows rename requires a new destination.
+            else:
+                os.link(output.name, dest)
+    print(f"已保存 {dest}", file=sys.stderr)
+
+
 def main():
     p = argparse.ArgumentParser(description="连接 Qwen 工作台并继续服务器上的会话")
     p.add_argument("--url",default=os.getenv("QWEN_MANAGER_URL","http://127.0.0.1:8120"))
@@ -319,6 +353,9 @@ def main():
     sessions.add_argument("--search", default="", help="通过标题、项目或正文查找会话")
     history = sub.add_parser("history")
     history.add_argument("session")
+    export = sub.add_parser("export", help="下载单个会话全部已保存的消息")
+    export.add_argument("session")
+    export.add_argument("--output", type=Path, help="另存为新文件，省略时写到标准输出")
     chat = sub.add_parser("chat")
     chat.add_argument("--session")
     chat.add_argument("--model")
@@ -403,6 +440,8 @@ def main():
                     print("  ".join([row["id"], row["tier"], row["project"], row["title"]]))
                     if row.get("match_excerpt"):
                         print("    " + " ".join(row["match_excerpt"].split()))
+        elif args.cmd == "export":
+            export_session(api, args)
         elif args.cmd == "history":
             rows, after = [], 0
             while True:
