@@ -55,6 +55,8 @@ def weight_states(tiers):
 
 
 def capacity(groups, required):
+    if groups is None:
+        return "unknown"
     if any(idle >= required for idle, possible in groups):
         return "enough"
     if any(possible >= required for idle, possible in groups):
@@ -74,7 +76,12 @@ class ModelCatalogue:
             return {"sampled_at": None, "data": []}
         async with self.lock:
             if time.monotonic() >= self.expires:
-                self.groups = await inspect_groups(gpu_groups())
+                try:
+                    configured = gpu_groups()
+                except (OSError, UnicodeError):
+                    self.groups = None
+                else:
+                    self.groups = await inspect_groups(configured)
                 self.sampled_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
                 self.expires = time.monotonic() + 5
             groups, sampled_at = self.groups, self.sampled_at
